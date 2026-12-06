@@ -9,7 +9,7 @@ const params = new URLSearchParams(location.search);
 document.documentElement.classList.toggle('mobile-mode', params.get('mobile') === '1' || matchMedia('(max-width: 699px)').matches);
 document.documentElement.classList.toggle('embed-mode', params.get('embed') === '1');
 </script>
-<link rel="stylesheet" href="static/deck.css?v=2">
+<link rel="stylesheet" href="static/deck.css?v=3">
 <meta name="theme-color" content="#0e1524">
 </head>
 <body>
@@ -45,6 +45,6 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
   </form>
 </dialog>
 <script src="static/themes.js?v=1"></script>
-<script src="static/deck.js?v=2"></script>
+<script src="static/deck.js?v=3"></script>
 </body>
 </html>

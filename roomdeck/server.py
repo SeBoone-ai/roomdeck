@@ -82,6 +82,7 @@ FACTS = "|".join(
         "#{cursor_flag}",
         "#{mouse_any_flag}",
         "#{mouse_sgr_flag}",
+        "#{history_size}",
     ]
 )
 
@@ -196,13 +197,17 @@ def split_lines(text):
 
 
 def snapshot(session):
-    facts = room.tmux("display-message", "-p", "-t", f"={session}:", FACTS)
-    screen = room.tmux("capture-pane", "-p", "-e", "-N", "-t", f"={session}:")
-    if facts.returncode or screen.returncode:
-        error = (facts.stderr or screen.stderr).strip()
+    result = room.tmux(
+        "display-message", "-p", "-t", f"={session}:", FACTS,
+        ";",
+        "capture-pane", "-p", "-e", "-N", "-t", f"={session}:",
+    )
+    if result.returncode:
+        error = result.stderr.strip()
         raise RuntimeError(error.splitlines()[0] if error else "capture failed")
-    x, y, cols, rows, cwd, alt, cursor, mouse, sgr = (facts.stdout.rstrip("\n").split("|") + [""] * 9)[:9]
-    lines = split_lines(screen.stdout)
+    first, _, rest = result.stdout.partition("\n")
+    x, y, cols, rows, cwd, alt, cursor, mouse, sgr, hist_size = (first.rstrip("\n").split("|") + [""] * 10)[:10]
+    lines = split_lines(rest)
     return {
         "cursor": [int(x or 0), int(y or 0)],
         "cols": int(cols or 0),
@@ -211,22 +216,30 @@ def snapshot(session):
         "alt": alt == "1",
         "wheel": mouse == "1" and sgr == "1",
         "showCursor": cursor != "0",
+        "histSize": int(hist_size or 0),
         "lines": lines,
     }
 
 
-def history(session, count):
+def history_with_size(session, count):
     count = max(1, min(int(count), HISTORY_MAX))
-    size = room.tmux("display-message", "-p", "-t", f"={session}:", "#{history_size}")
-    if size.returncode:
-        raise RuntimeError(size.stderr.strip() or "capture failed")
-    avail = int(size.stdout.strip() or "0")
-    if avail <= 0:
-        return []
-    result = room.tmux("capture-pane", "-p", "-e", "-N", "-S", f"-{min(count, avail)}", "-E", "-1", "-t", f"={session}:")
+    result = room.tmux(
+        "display-message", "-p", "-t", f"={session}:", "#{history_size}",
+        ";",
+        "capture-pane", "-p", "-e", "-N", "-S", f"-{count}", "-E", "-1", "-t", f"={session}:",
+    )
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "capture failed")
-    return split_lines(result.stdout)
+    first, _, rest = result.stdout.partition("\n")
+    avail = int(first.strip() or "0")
+    if avail <= 0:
+        return [], 0
+    return split_lines(rest)[-avail:], avail
+
+
+def history(session, count):
+    lines, _ = history_with_size(session, count)
+    return lines
 
 
 def pane_target(session):
@@ -290,9 +303,22 @@ def resize(session, cols, rows):
         view = viewers.get(session) or original_view(session)
         if len(view["size"]) == 2:
             room.tmux("set-option", "-w", "-t", f"={session}:", VIEW_MARK, f"{view['size'][0]} {view['size'][1]} {int(view['manual'])}")
+    cur_size = room.tmux("display-message", "-p", "-t", f"={session}:", "#{window_width} #{window_height}")
+    if cur_size.returncode == 0 and cur_size.stdout.strip().split() == [str(cols), str(rows)]:
+        return
     result = room.tmux("resize-window", "-t", f"={session}:", "-x", str(cols), "-y", str(rows))
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
+
+
+def redraw(session, cols, rows):
+    cols, rows = int(cols), int(rows)
+    if not (20 <= cols <= 500 and 5 <= rows <= 200):
+        raise ValueError("bad size")
+    bump = cols - 1 if cols > 20 else cols + 1
+    resize(session, bump, rows)
+    time.sleep(0.05)
+    resize(session, cols, rows)
 
 
 def config():
@@ -576,7 +602,8 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             if path == "/api/history":
-                return self._send(200, {"lines": history(room.check_session(query.get("room")), query.get("lines", "500"))})
+                lines, hist_size = history_with_size(room.check_session(query.get("room")), query.get("lines", "500"))
+                return self._send(200, {"lines": lines, "histSize": hist_size})
             if path == "/api/load":
                 return self._send(200, machine_load())
             if path == "/api/usage":
@@ -638,6 +665,8 @@ class Handler(BaseHTTPRequestHandler):
                 room.set_label(session, body.get("label", ""))
             elif path == "/api/resize":
                 resize(session, body.get("cols", 0), body.get("rows", 0))
+            elif path == "/api/redraw":
+                redraw(session, body.get("cols", 0), body.get("rows", 0))
             elif path == "/api/close":
                 room.input_target(session, identity)
                 room.close_room(session, force=True, identity=identity)
