@@ -20,7 +20,7 @@ function iconButton(paths, title) {
 const CLIENT_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok', shell: 'Shell' };
 const RENAME = '__rename';
 const MENU_OPTION = '__menu';
-const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
+const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', failed:'Failed', unknown: 'Unknown' };
 const BASE = { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false, inverse: false, oscUrl: null };
 const HISTORY_STEP = 500;
 const HISTORY_MAX = 2000;
@@ -34,6 +34,7 @@ const queryParams = new URLSearchParams(location.search);
 const slot = queryParams.get('w') || '1';
 const FORCE_MOBILE = queryParams.get('mobile') === '1';
 const FORCE_EMBED = queryParams.get('embed') === '1';
+const EMBED_ID = queryParams.get('id');
 const EMBED_ROOM = queryParams.get('room') || '';
 const FS_MIN = 10;
 const FS_MAX = 40;
@@ -666,31 +667,35 @@ async function post(path, body) {
   return data;
 }
 
-const outbox = { items: [], busy: false };
-function send(pane, kind, value) {
-  const last = outbox.items[outbox.items.length - 1];
-  if (last && !last.started && last.room === pane.room && last.kind === kind) {
-    if (kind === 'text') last.value += value; else last.value.push(value);
-  } else {
-    outbox.items.push({ pane, room: pane.room, kind, value: kind === 'text' ? value : [value] });
-  }
-  pump();
+function cancelInput(pane) {
+  pane.input?.uploads?.abort();
+  pane.input = null;
 }
-async function pump() {
-  if (outbox.busy) return;
-  outbox.busy = true;
-  while (outbox.items.length) {
-    const item = outbox.items[0];
-    item.started = true;
-    try {
-      await post(item.kind === 'text' ? 'api/text' : 'api/keys',
-        item.kind === 'text' ? { room: item.room, text: item.value } : { room: item.room, keys: item.value });
-    } catch (err) {
-      item.pane.fail(`Send failed: ${err.message}`);
-    }
-    outbox.items.shift();
+
+function inputFor(pane) {
+  const id = pane.deck.rooms.find(r => r.name === pane.room)?.id;
+  if (!id) return null;
+  if (pane.input?.id !== id) {
+    cancelInput(pane);
+    pane.input = {room:pane.room, id, queue:Promise.resolve()};
   }
-  outbox.busy = false;
+  return pane.input;
+}
+
+function send(pane, kind, value, target = inputFor(pane), delay = 0) {
+  if (!target) return;
+  target.queue = target.queue.then(async () => {
+    if (pane.input !== target) return;
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (pane.input !== target) return;
+    const {room, id} = target;
+    if (kind === 'keys') await post('api/keys', {room,id,keys:[value]});
+    else await post('api/text', {room,id,text:value,paste:kind === 'paste'});
+  }).catch(err => {
+    if (pane.input !== target) return;
+    cancelInput(pane);
+    pane.fail(`Send failed: ${err.message}`);
+  });
 }
 
 function keyName(e) {
@@ -924,7 +929,7 @@ class Pane {
     ime.addEventListener('input', e => {
       if (e.isComposing || ime.classList.contains('composing') || !ime.value) return;
       this.typed(false);
-      send(this, 'text', ime.value);
+      send(this, e.inputType === 'insertFromPaste' ? 'paste' : 'text', ime.value);
       ime.value = '';
     });
     ime.addEventListener('compositionstart', () => ime.classList.add('composing'));
@@ -937,7 +942,7 @@ class Pane {
       e.preventDefault();
       const text = e.clipboardData.getData('text/plain');
       this.typed(false);
-      if (text) { send(this, 'text', text); return; }
+      if (text) { send(this, 'paste', text); return; }
       const images = [...e.clipboardData.items].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean);
       if (images.length) this.dropFiles(images, true);
     });
@@ -998,19 +1003,25 @@ class Pane {
   }
 
   async dropFiles(files, image = false) {
+    const target = inputFor(this);
+    if (!target) return;
+    target.uploads ||= new AbortController();
     const paths = [];
     for (const file of files) {
       try {
         const res = await fetch(`api/drop?name=${encodeURIComponent(file.name)}${image ? '&image=1' : ''}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, signal: target.uploads.signal, body: file });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || res.status);
         paths.push(shellEscape(data.path));
       } catch (err) {
+        if (this.input !== target) return;
+        cancelInput(this);
         this.fail(`Failed to upload ${file.name}: ${err.message}`);
+        return;
       }
     }
-    if (paths.length) { this.typed(); send(this, 'text', paths.join(' ')); this.focus(); }
+    if (this.input === target && paths.length) { this.typed(); send(this, 'paste', paths.join(' '), target); this.focus(); }
   }
 
   fontKey() {
@@ -1059,6 +1070,7 @@ class Pane {
   }
 
   show(room, claim = true) {
+    cancelInput(this);
     this.wantedMenu = false;
     this.dropMenu();
     if (room && claim) this.deck.claims.add(room);
@@ -1082,6 +1094,7 @@ class Pane {
   }
 
   showMenu() {
+    cancelInput(this);
     for (const p of this.deck.panes) {
       if (p !== this && p.isMenuPane) p.show(null, false);
     }
@@ -1148,8 +1161,9 @@ class Pane {
   submit(text) {
     if (!this.room) return;
     this.typed();
-    send(this, 'text', text);
-    setTimeout(() => send(this, 'keys', 'Enter'), 500);
+    const target = inputFor(this);
+    send(this, 'paste', text, target);
+    send(this, 'keys', 'Enter', target, 500);
     this.focus();
   }
 
@@ -1340,11 +1354,9 @@ class Pane {
     const arrow = delta > 0 ? 'Down' : 'Up';
     for (let i = 0; i < Math.abs(delta); i++) send(this, 'keys', arrow);
     const delay = delta ? 80 : 0;
-    const act = () => {
-      if (item.isSubmit || !menu.multi) send(this, 'keys', 'Enter');
-      else send(this, 'text', ' ');
-    };
-    if (delay) setTimeout(act, delay); else act();
+    const target = inputFor(this);
+    if (item.isSubmit || !menu.multi) send(this, 'keys', 'Enter', target, delay);
+    else send(this, 'text', ' ', target, delay);
     this.focus();
   }
 
@@ -1520,9 +1532,11 @@ class Pane {
   async closeRoom() {
     if (!this.room || !confirm(`Close ${this.room}? The running process inside will be terminated.`)) return;
     const room = this.room;
+    const id = inputFor(this)?.id;
+    cancelInput(this);
     try {
-      await post('api/close', { room });
-      this.show(null);
+      await post('api/close', { room, id });
+      if (this.room === room) this.show(null);
       this.deck.refresh();
     } catch (err) {
       this.fail(err.message);
@@ -1672,6 +1686,29 @@ const deck = {
   claims: new Set(),
 
   init() {
+    const previousLayout = store.get(`win:${slot}`, null);
+    if (queryParams.get('from') === 'tasks') {
+      const ja = store.get('roomdeck-language', navigator.language.startsWith('ja') ? 'ja' : 'en') === 'ja';
+      document.getElementById('task-guide').hidden = false;
+      document.getElementById('task-back').textContent = ja ? '← 依頼一覧' : '← Task list';
+      document.getElementById('task-hint').textContent = ja ? 'AIの案内に従い、入力後は Enter で送信。' : 'Follow the AI prompts. Press Enter to send your input.';
+      const paste = document.getElementById('task-draft');
+      paste.textContent = ja ? '依頼文を貼る' : 'Paste request';
+      paste.onclick = async () => {
+        const pane = this.panes[0];
+        const target = inputFor(pane);
+        if (!target || target.room !== EMBED_ROOM || target.id !== EMBED_ID) return;
+        paste.disabled = true;
+        pane.focus();
+        target.queue = target.queue.then(async () => {
+          if (pane.input !== target) return;
+          await post('api/draft', {room:target.room, id:target.id});
+          paste.hidden = true;
+        }).catch(err => {
+          if (pane.input === target) {cancelInput(pane); pane.fail(err.message);}
+        }).finally(() => {paste.disabled = false;});
+      };
+    }
     this.restore();
     this.bindSideResizer();
     const markInput = () => { this.lastInputAt = Date.now(); };
@@ -1683,10 +1720,19 @@ const deck = {
       else this.resubscribe();
     });
     this.refresh().then(() => {
+      const preference = store.get('landing', null);
+      if (this.guided && !location.search && (preference === 'tasks' ||
+          (!preference && !previousLayout && this.rooms.every(r => r.name === 'main' && r.client === 'shell')))) {
+        store.set('landing', 'tasks');
+        location.replace('static/tasks.html');
+        return;
+      }
       const names = new Set(this.rooms.map(r => r.name));
       if (FORCE_EMBED) {
-        const target = EMBED_ROOM && names.has(EMBED_ROOM) ? EMBED_ROOM : null;
+        const row = this.rooms.find(r => r.name === EMBED_ROOM);
+        const target = row && (!EMBED_ID || row.id === EMBED_ID) ? EMBED_ROOM : null;
         this.panes[0].show(target, false);
+        this.panes[0].focus();
         return;
       }
       for (const p of this.panes) {
@@ -1829,6 +1875,7 @@ const deck = {
   },
 
   removePane(pane) {
+    cancelInput(pane);
     pane.dropMenu();
     if (this.panes.length === 1) { pane.show(null); return; }
     const leaf = this.leafOf(pane);
@@ -1916,7 +1963,17 @@ const deck = {
         this.reloadPage();
         return;
       }
-      this.rooms = data.rooms || [];
+      const updated = data.rooms || [];
+      for (const pane of this.panes) {
+        const prior = this.rooms.find(r => r.name === pane.room);
+        if (prior && prior.id !== updated.find(r => r.name === pane.room)?.id) pane.show(null, false);
+      }
+      this.rooms = updated;
+      if (FORCE_EMBED) {
+        const draft = document.getElementById('task-draft');
+        draft.hidden = !updated.find(r => r.name === EMBED_ROOM && r.id === EMBED_ID && !['ended','failed'].includes(r.state))?.draft;
+      }
+      this.guided = data.guided;
       this.clients = data.clients || [];
       this.home = data.home || '';
       const nextCmds = Array.isArray(data.commands) ? data.commands : [];

@@ -8,7 +8,9 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from http.client import HTTPMessage
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -62,6 +64,51 @@ class ViewSizeTest(unittest.TestCase):
         self.assertIn("ls;;", room.tmux("capture-pane", "-p", "-t", "=room-2:").stdout)
         room.tmux("kill-session", "-t", "=room-2")
 
+    def test_typed_bytes_and_bracketed_paste(self):
+        folder = Path(self.tmp.name)
+        result = room.tmux("respawn-pane", "-k", "-t", "=room-1:", "-c", str(folder),
+                           r"stty raw -echo && printf '\033[?2004h' && exec cat > received")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        received = folder / "received"
+
+        def wait_bytes(expected):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                if received.exists() and len(received.read_bytes()) >= len(expected):
+                    break
+                time.sleep(0.01)
+            self.assertEqual(received.read_bytes(), expected)
+
+        wait_bytes(b"")
+        identity = next(r["id"] for r in room.sessions() if r["name"] == "room-1")
+        def send(value, **options):
+            body = json.dumps(dict(room="room-1", id=identity, text=value, **options)).encode()
+            request = server.Handler.__new__(server.Handler)
+            request.path = "/api/text"
+            request.client_address = ("127.0.0.1", 1)
+            request.headers = HTTPMessage()
+            request.headers["Host"] = "localhost"
+            request.headers["Origin"] = f"http://localhost:{server.PORT}"
+            request.headers["Content-Type"] = "application/json"
+            request.headers["Content-Length"] = str(len(body))
+            request.rfile = io.BytesIO(body)
+            request._send = mock.Mock()
+            with mock.patch.multiple(server, ALLOWED_HOSTS={"localhost"},
+                                     ALLOWED_ORIGINS={request.headers["Origin"]}, DEVICES=set()):
+                request.do_POST()
+            request._send.assert_called_once_with(200, {"ok": True})
+
+        expected = b""
+        for value in ("i", " ", "日本語", "'\"", ";"):
+            send(value)
+            expected += value.encode()
+            wait_bytes(expected)
+        send("一行;", paste=True)
+        expected += b"\x1b[200~" + "一行;".encode() + b"\x1b[201~"
+        wait_bytes(expected)
+        send("two\nlines")
+        wait_bytes(expected + b"\x1b[200~two\rlines\x1b[201~")
+
     def test_wheel_step_reaches_only_sgr_mouse_apps(self):
         room.tmux("new-session", "-d", "-s", "room-2", "-x", "80", "-y", "10", "cat -v")
         room.tmux(
@@ -112,6 +159,31 @@ class SecurityAndConfigTest(unittest.TestCase):
         self.assertEqual(hosts, {"localhost", "127.0.0.1"})
         self.assertEqual(devices, set())
         self.assertEqual(server.load_commands(), server.DEFAULT_COMMANDS)
+
+    def test_device_headers_use_one_host_and_final_address(self):
+        self.write({"site": {"hosts": ["proxy.example", "localhost"],
+                             "devices": ["192.0.2.10", "2001:0db8:0:0:0:0:0:1"]}})
+        hosts, origins, devices = server.load_site()
+        cases = [
+            (["proxy.example"], ["192.0.2.10", "192.0.2.20"], False),
+            (["proxy.example"], ["192.0.2.20", "192.0.2.99, 192.0.2.10"], True),
+            (["proxy.example", "proxy.example"], ["192.0.2.10"], False),
+            ([], ["192.0.2.10"], False),
+            (["proxy.example"], ["2001:db8::1"], True),
+            (["proxy.example"], ["192.0.2.10", "invalid"], False),
+            (["localhost"], [""], False),
+            (["localhost"], [], True),
+        ]
+        with mock.patch.multiple(server, ALLOWED_HOSTS=hosts, ALLOWED_ORIGINS=origins, DEVICES=devices):
+            for names, chain, expected in cases:
+                with self.subTest(hosts=names, chain=chain):
+                    headers = HTTPMessage()
+                    for name in names:
+                        headers["Host"] = name
+                    for value in chain:
+                        headers["X-Forwarded-For"] = value
+                    request = SimpleNamespace(headers=headers, client_address=("127.0.0.1", 1))
+                    self.assertEqual(server.Handler._allowed(request, post=False), expected)
 
     def test_custom_commands_from_config(self):
         self.write({"commands": [{"id": "status", "label": "Status", "text": "/status"}]})

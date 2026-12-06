@@ -194,3 +194,10 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
 .mobile-mode .answers .nav-back.active { background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); font-weight: 700; }
 .embed-mode #side, .embed-mode #side-resizer, .embed-mode .sec-resizer { display: none; }
 .embed-mode .tab .menu, .embed-mode .tab .split-btn, .embed-mode .tab .hide-btn { display: none; }
+
+body:has(#task-guide:not([hidden])) {display:flex; flex-direction:column; height:100dvh}
+body:has(#task-guide:not([hidden])) #app {height:auto; flex:1; min-height:0}
+#task-guide:not([hidden]) {display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:6px 10px; background:#172530; color:white; font:14px/1.4 system-ui,sans-serif}
+#task-guide a {color:white}
+
+.sec-title a { color: inherit; }

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RoomDeck · Tasks</title><link rel="stylesheet" href="tasks.css"><script defer src="tasks.js"></script></head>
+<body>
+<header><b>RoomDeck</b><nav><a id="demo" href="try.html">操作例</a><button id="language">English</button></nav></header>
+<main>
+<h1 id="heading">AIに頼んだ仕事</h1>
+<div id="jobs"></div>
+<form id="request" hidden>
+<h2 id="ask">何を頼みますか？</h2>
+<label for="client" id="destination">依頼を送るAI</label> <select id="client"></select>
+<p id="terms" class="muted"></p>
+<label for="prompt" id="prompt-label" hidden>依頼内容</label>
+<textarea id="prompt" aria-labelledby="ask" maxlength="4000" rows="3"></textarea>
+<details><summary id="project-label">プロジェクトフォルダを選ぶ</summary><input id="project" aria-labelledby="project-label" type="text" placeholder="/path/to/project"></details>
+<button class="primary" id="submit">送る</button>
+</form>
+<section id="empty" hidden><h2 id="empty-title">このPCで使うAIを設定しましょう</h2><p id="empty-info"></p><a class="primary" id="setup" href="try.html#ai">使うAIを設定する</a> <button id="recheck">もう一度確認</button></section>
+<p id="message" role="status"></p>
+<footer><a id="terminal" href="../?terminal=1">端末画面を開く</a></footer>
+</main></body></html>

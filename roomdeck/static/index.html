@@ -13,12 +13,13 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
 <meta name="theme-color" content="#0e1524">
 </head>
 <body>
+<nav id="task-guide" hidden><a id="task-back" href="static/tasks.html">← Tasks</a><span id="task-hint"></span><button id="task-draft" hidden>Paste request</button></nav>
 <div id="app">
   <aside id="side">
     <section id="usage-sec" class="sec"><div class="sec-title">AGENT STATUS</div><div id="usage"></div></section>
     <div id="usage-resizer" class="sec-resizer"></div>
     <div id="middle">
-      <div class="sec-title">ROOMS</div>
+      <div class="sec-title">ROOMS · <a href="static/tasks.html">Tasks / 依頼一覧</a></div>
       <div class="view" id="v-room"></div>
     </div>
     <section id="load-sec" class="sec"><div class="sec-title">MACHINE</div><div id="load"></div></section>
