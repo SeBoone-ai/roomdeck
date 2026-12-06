@@ -1910,6 +1910,7 @@ function paceHue(p, e) {
 }
 
 function renderUsage(data) {
+  deck.usage = data;
   const box = document.getElementById('usage');
   box.textContent = '';
   const now = Date.now() / 1000;
@@ -1940,8 +1941,6 @@ function renderUsage(data) {
     const h = thirdLastRow.offsetTop + thirdLastRow.offsetHeight + 2;
     if (h > 60) {
       box.style.setProperty('--usage-default-h', `${h}px`);
-      const saved = Number(store.get('usageHeight', 0));
-      box.style.height = `${saved >= 36 ? saved : h}px`;
     }
   }
 }
@@ -2502,6 +2501,7 @@ const deck = {
     }
     const val = document.getElementById('side-fs-val');
     if (val) val.textContent = String(px);
+    if (typeof renderUsage === 'function' && this.usage) renderUsage(this.usage);
   },
 
   setSideFont(px) {

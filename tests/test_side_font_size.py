@@ -18,15 +18,25 @@ def fixture_html() -> str:
     setup = """
 deck.init();
 const pane = deck.active;
+if (!isMobile()) {
+  const right = deck.split(pane, 'right');
+  deck.root.a.el.style.flex = '0 0 260px';
+  right.room = 'main';
+  right.applyFont();
+  deck.setActive(pane);
+}
+pane.showMenu();
 deck.rooms = [
   {name: 'main', room: true, state: 'working'},
-  {name: 'room-1', room: true, label: 'Sample Room', state: 'input'},
+  {name: 'room-1', room: true, label: 'Sample Room with Long Descriptive Name', state: 'input'},
 ];
+renderUsage({agents: [
+  {name: 'Claude', account: 'main', windows: [{win: '5h', pct: 40, reset: Date.now() / 1000 + 3600}, {win: '7d', pct: 25, reset: Date.now() / 1000 + 86400}]},
+  {name: 'Codex', account: 'sub', windows: [{win: '5h', pct: 15, reset: Date.now() / 1000 + 5400}]},
+  {name: 'Grok', account: 'extra', windows: [{win: '5h', pct: 60, reset: Date.now() / 1000 + 1800}]},
+]});
+renderLoad({cpu: 12, memory: 45, diskFreeGb: 55});
 deck.renderRoomView(new Set(['main']), Object.fromEntries(deck.rooms.map(r => [r.name, r])));
-if (!isMobile()) {
-  pane.room = 'main';
-  pane.applyFont();
-}
 """
     return raw[:start] + "<script>" + asset + "\n" + setup + "</script>" + raw[end:]
 
@@ -71,11 +81,16 @@ const paneAfterUp = {
   computed: parseFloat(getComputedStyle(screen).fontSize),
 };
 
+const paneBtnFsBefore = parseFloat(getComputedStyle(document.getElementById('fs-down')).fontSize);
 for (let i = 0; i < 20; i++) up.click();
 const maxVal = val.textContent;
+const paneBtnFsAfter = parseFloat(getComputedStyle(document.getElementById('fs-down')).fontSize);
 const sideRect = side.getBoundingClientRect();
 const themeRect = theme.getBoundingClientRect();
 const soundRect = sound.getBoundingClientRect();
+const middleH = document.getElementById('middle').getBoundingClientRect().height;
+const trk = document.querySelector('#usage .trk');
+const trkW = trk ? trk.getBoundingClientRect().width : 0;
 
 for (let i = 0; i < 20; i++) down.click();
 const minVal = val.textContent;
@@ -85,8 +100,11 @@ result.ok = Boolean(
   titleAfterUp > titleBefore &&
   paneBefore.fs === paneAfterUp.fs &&
   paneBefore.computed === paneAfterUp.computed &&
+  paneBtnFsBefore === paneBtnFsAfter &&
   maxVal === '22' &&
   minVal === '10' &&
+  middleH >= 100 &&
+  trkW >= 24 &&
   themeRect.right <= sideRect.right + 1 &&
   soundRect.right <= sideRect.right + 1 &&
   view.getBoundingClientRect().bottom <= sideRect.bottom + 1

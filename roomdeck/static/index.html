@@ -23,7 +23,7 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
       <div class="view" id="v-room"></div>
     </div>
     <section id="load-sec" class="sec"><div class="sec-title">MACHINE</div><div id="load"></div></section>
-    <section id="view"><span>Text</span><button id="fs-down" type="button">−</button><span id="fs-base"></span><button id="fs-up" type="button">＋</button><span class="side-fs-group" aria-label="Menu font size"><button id="side-fs-down" type="button" title="Smaller menu text">A−</button><span id="side-fs-val"></span><button id="side-fs-up" type="button" title="Larger menu text">A＋</button></span><button id="sound-toggle" type="button" title="Attention sound"></button><select id="theme-select" aria-label="Theme"></select></section>
+    <section id="view"><span class="view-ctl"><span>Pane</span><button id="fs-down" type="button">−</button><span id="fs-base"></span><button id="fs-up" type="button">＋</button></span><span class="view-ctl"><span>Menu</span><button id="side-fs-down" type="button" title="Smaller menu text">−</button><span id="side-fs-val"></span><button id="side-fs-up" type="button" title="Larger menu text">＋</button></span><button id="sound-toggle" type="button" title="Attention sound"></button><select id="theme-select" aria-label="Theme"></select></section>
   </aside>
   <div id="side-resizer"></div>
   <main id="panes"></main>
