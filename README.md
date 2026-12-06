@@ -1,6 +1,64 @@
 # RoomDeck
 
-A lightweight, zero-dependency browser deck for running multiple AI CLIs (`Claude Code`, `Codex`, `Antigravity`, `Grok`, or any shell) side-by-side over `tmux`.
+AIに頼んだ仕事を一覧にして、返事を待っている仕事から答えられます。
+
+**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[自分のPCで使う](#自分のpcで使う)**
+候補ZIPでは、展開したフォルダの `roomdeck/static/try.html` を開いてください。読書会の案内の返事を選ぶと、案内文が変わります。ログイン・AI利用料は不要です。日本語と英語を切り替えられます。
+
+## 自分のPCで使う
+
+PCのファイルを操作できるAIに、この一行を送ってください。
+
+```text
+https://github.com/SeBoone-ai/roomdeck 使えるようにして
+```
+
+**今回の候補版は未公開です。** 候補版を使う場合はZIPを添付するか、展開したフォルダをそのAIで開いてから同じ依頼を送ります。URLだけなら現在の公開版になります。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
+
+初回の「AIに頼む」画面には、インストール済みのAIが表示されます。初めての依頼を書いて送り、開いた端末でサインインとフォルダ承認を済ませ、AIの入力欄が出たら「依頼文を貼る」を押し、内容を確認して Enter で送ります。端末上部の「依頼一覧」で戻れます。サインインや作業フォルダの確認を求められたら、ご本人がその画面で進めてください。AI未導入の場合は「使うAIを設定する」から始めます。同じPCでの利用にTailscaleは不要です。実際の依頼を送ると、選んだAIがその提供元に接続し、契約条件が適用されます。
+
+In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`. Attach the candidate ZIP for this unpublished version. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
+
+## Launch from source / 手動で起動する場合
+
+Python 3.10+ and tmux 3.2+ must be installed in the environment that runs RoomDeck. On Windows, run `wsl.exe -l -v` in PowerShell and choose a user distribution marked 2. From the extracted folder use `.\launch.ps1 -Distribution Debian` (replace Debian with its listed name). If PowerShell script execution is restricted, use `wsl.exe -d Debian --exec sh ./launch.sh`. Open the printed URL in your Windows browser. Install and sign in to your AI inside that same distribution.
+
+From the clone or extracted source folder:
+
+| Platform | Command |
+|---|---|
+| macOS, Linux, or inside WSL2 | `sh launch.sh` |
+| Windows PowerShell, with a default WSL2 distribution | `.\launch.ps1` |
+
+The launcher installs a per-user copy and prints the local browser URL. A fresh deck opens **Your AI tasks**. Choose an installed AI. Codex and Claude Code offer a draft held on the private tmux socket. Paste it once the AI accepts input, then press Enter. Other clients, including Gemini, use manual terminal entry. Gemini-specific progress detection is unverified. Status labels describe recognized screens. An input-ready screen alone cannot establish that an answer arrived. **Open terminal view** shows the local **main** shell and the advanced room controls. The server keeps running when the terminal closes, while the host OS or WSL distribution is running.
+
+## Next launch and updates / 再起動と更新
+
+Run the same command again to reuse the running deck. If setup selected a versioned Python, keep the same `ROOMDECK_PYTHON` interpreter path. After discarding the downloaded source, run `sh "$HOME/.local/share/roomdeck/current/launch.sh"` in the host shell (inside WSL2 on Windows). For an update run the launcher from the **new** source folder. The installer stages and verifies the application before switching its installed copy. If startup fails, read the error, correct the cause and repeat. Replacing the web server briefly disconnects the browser. Its tmux rooms live independently.
+
+- Program versions and the current version link live in `~/.local/share/roomdeck/`. No pip, npm or administrator rights are required for RoomDeck itself.
+- Room settings come from `~/.config/roomdeck/config.json` when present. Fresh installs use built-in defaults. Custom shortcuts, clients and site rules remain user-owned. The [example config](config.example.json) shows the manual server defaults. For the launcher, use its printed port in any explicit local origins.
+- Runtime files live in `~/.local/state/roomdeck/`. The launcher uses a dedicated tmux socket here. To use rooms previously started on another socket, explicitly supply its absolute path with `ROOMDECK_TMUX_SOCKET`.
+- The launcher binds to `127.0.0.1` on port `7691`. If another program owns the port, the launcher reports the conflict. The setup agent can retry with a free port, for example `ROOMDECK_PORT=7692 sh launch.sh` inside the host shell. Use that setting on later launches. Custom site rules must permit the printed local address and origin. `ROOMDECK_CONFIG` and `ROOMDECK_STATE` override their respective paths.
+- To stop the managed web server while retaining rooms, run `sh launch.sh --stop` (Windows: `.\launch.ps1 -Stop`) with the same environment used to launch it. After a reboot or WSL shutdown, rerun the launcher. Terminal processes end when their host shuts down.
+
+Each new task starts in a separate directory under the state directory’s `work/`. Choose an existing absolute project directory to share files deliberately. A working directory does not restrict what your AI account can access. Closing a task discards the terminal and pending draft, frees its room number and leaves its working files in place.
+
+### Verification scope
+
+The candidate is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px checks exercise the task list and terminal. Windows 11 PowerShell → WSL2 → Windows browser, native macOS Terminal → Safari, and provider sign-in, approvals and actual answers require separate manual verification.
+
+### Optional settings
+
+With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`). Quota widgets can read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
+
+```json
+{"agents":[{"label":"Claude","ok":true,"windows":[{"win":"5h","pct":24,"reset":1800000000}]}]}
+```
+
+## How RoomDeck is maintained / 保守しやすい理由
+
+The platform entry points share the same Python installer. Updates replace program files as a unit. Configuration and terminal sessions live outside the installed program. The room lifecycle is in [room.py](roomdeck/room.py), the HTTP and terminal stream in [server.py](roomdeck/server.py), and browser behavior in [static/](roomdeck/static/). [Tests](tests/) cover these boundaries and the installation lifecycle.
 
 ![RoomDeck screenshot](docs/screenshot.png)
 
@@ -13,100 +71,20 @@ A lightweight, zero-dependency browser deck for running multiple AI CLIs (`Claud
   - Drag-and-drop images/files directly into the active session.
   - 8 built-in themes (`Navy`, `Light`, `Black`, `Tokyo Night`, `Catppuccin Mocha`, `Nord`, `Solarized Dark`, `Warm Paper`).
 
-> **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。まずは下のプロンプトをあなたの AI エージェントに渡してセットアップを任せてください。
+> **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。操作例を試してから、セットアップの依頼文を手元のAIに渡せます。
 
-## Quick Start (Hand This to Your AI Agent)
+## Advanced manual setup
 
-### Option A: Using Git / AI Agent directly
+Existing source-based services can continue to run `python3 -m roomdeck.server` from the repository root. The direct server defaults to **127.0.0.1:7690**. The managed launcher defaults to **127.0.0.1:7691** and supplies a dedicated room socket. Check the actual URL before opening it or configuring a proxy.
 
-Paste this prompt to your AI coding agent (`Claude Code`, `Codex`, `Antigravity`, `Cursor`, etc.):
+The direct server accepts `ROOMDECK_HOST`, `ROOMDECK_PORT`, `ROOMDECK_CONFIG`, `ROOMDECK_STATE` and `ROOMDECK_TMUX_SOCKET`. Keep the host on loopback. The direct server uses the default tmux socket unless you set a socket path. To start your own first room, use the same environment from the repository root:
 
-```text
-Read https://github.com/SeBoone-ai/roomdeck (or this local repo) and set up roomdeck for my environment.
-```
-
-```text
-このリポジトリを読んで、私の環境に合わせて roomdeck をセットアップしてください。
-```
-
-### Option B: No Git Required (Download ZIP)
-
-Don't use `git`? Download the ZIP directly, unzip it, open the folder in your AI agent, and ask it: `"Read README.md in this folder and set up roomdeck for my environment."`
-
-- **Latest ZIP (1-click)**: https://github.com/SeBoone-ai/roomdeck/archive/refs/heads/main.zip
-- **Releases**: https://github.com/SeBoone-ai/roomdeck/releases
-
-> **Git を使わない手順**: 上の ZIP リンクをクリックしてダウンロード → 解凍したフォルダを AI エージェント（Claude Code / Codex / Antigravity / Cursor など）で開き、「このフォルダの `README.md` を読んで、私の環境に合わせて roomdeck をセットアップしてください」と伝えるだけで完了します。
-
----
-
-## AI Agent Setup & Customization Guide
-
-If you are an AI agent setting up `roomdeck` for the user, follow these steps in order.
-
-### 1. Check OS & Prerequisites
-
-`roomdeck` requires **Python 3.10+** and **`tmux`**.
-
-- **macOS**:
-  - Check `python3 --version` and `tmux -V`.
-  - Install missing tools via Homebrew: `brew install python tmux`.
-- **Linux**:
-  - Check `python3 --version` and `tmux -V`.
-  - Install missing tools via the distro package manager (e.g. `sudo apt update && sudo apt install -y python3 tmux`).
-- **Windows (WSL2 required)**:
-  - **Do NOT rewrite `roomdeck` for native Windows.** It relies on `tmux` and POSIX PTYs.
-  - Check whether WSL2 is already installed (`wsl --status` in PowerShell, or check if running inside WSL).
-  - If WSL2 is not installed, ask the user to run `wsl --install` in an elevated PowerShell, reboot, and enter the distro (`wsl -d Ubuntu`), then run setup inside WSL2 Ubuntu.
-  - To use `systemd --user` inside WSL2, ensure `/etc/wsl.conf` contains:
-    ```ini
-    [boot]
-    systemd=true
-    ```
-    (restart with `wsl --shutdown` if newly added).
-
-### 2. Clone, Inspect Installed AI CLIs & Write `~/.config/roomdeck/config.json`
-
-Clone the repository and work from the repository root (`git clone https://github.com/SeBoone-ai/roomdeck.git && cd roomdeck`).
-Check which AI CLIs exist on the user's `PATH` (`command -v claude codex agy gemini grok`, where `agy` is Antigravity CLI).
-Copy `config.example.json` to `~/.config/roomdeck/config.json` and customize:
-
-- `rooms.clients`: Keep or add the user's preferred CLIs and flags (e.g. `{"claude": ["claude"], "shell": []}`).
-- `commands`: Customize the bottom toolbar shortcut buttons (each entry has `id`, `label`, `text`).
-- `usage_url` / `usage_file` (optional): Populate the left-sidebar **AGENT STATUS** quota meter from a local loopback JSON endpoint (`http://127.0.0.1:<port>/...`) or a local JSON file (default `~/.local/state/roomdeck/agent-status.json`). Schema:
-  ```json
-  {
-    "agents": [
-      {
-        "label": "Claude",
-        "ok": true,
-        "windows": [
-          {"win": "5h", "pct": 24, "reset": 1800000000},
-          {"win": "7d", "pct": 18, "reset": 1800500000}
-        ]
-      }
-    ]
-  }
-  ```
-- `site`: Keep `hosts` and `origins` restricted to `localhost` / `127.0.0.1` unless configuring a reverse proxy (see Step 4).
-
-Environment variables (all optional):
-- `ROOMDECK_PORT` (default `7690`)
-- `ROOMDECK_HOST` (default `127.0.0.1` — keep bound to loopback; never bind `0.0.0.0`, which exposes an unauthenticated shell on every interface even when a proxy exists)
-- `ROOMDECK_CONFIG` (default `~/.config/roomdeck/config.json`)
-- `ROOMDECK_STATE` (default `~/.local/state/roomdeck`)
-- `ROOMDECK_TMUX_SOCKET` (optional custom tmux socket path)
-
-### 3. Run & Daemonize
-
-Test manually first from the repository root (so `roomdeck` is on `sys.path`):
-
-```bash
-cd /abs/path/to/roomdeck
+```sh
+python3 -m roomdeck.room open shell --role main --detach
 python3 -m roomdeck.server
 ```
 
-Then open `http://127.0.0.1:7690/` in the browser.
+For a custom service that starts with the host, keep using your existing service manager. These are manual alternatives to the launcher. On WSL2, a systemd user unit requires systemd enabled in the distribution (`[boot]` with `systemd=true` in `/etc/wsl.conf`); applying that change requires a WSL restart. The managed launcher runs independently of systemd.
 
 To run `roomdeck` persistently in the background, resolve absolute paths (`REPO_DIR`, `PYTHON_BIN="$(command -v python3)"`, and the user's full `PATH` including Homebrew / `~/.local/bin` / `~/.npm-global/bin`):
 
@@ -128,30 +106,30 @@ To run `roomdeck` persistently in the background, resolve absolute paths (`REPO_
   [Install]
   WantedBy=default.target
   ```
-  Enable and start: `systemctl --user daemon-reload && systemctl --user enable --now roomdeck.service` (on headless Linux, also run `loginctl enable-linger "$USER"`).
+  Enable and start: `systemctl --user daemon-reload && systemctl --user enable --now roomdeck.service` (for a headless host that must stay up after logout, enable lingering with `loginctl enable-linger "$USER"`).
 
 - **macOS (`launchd`)**:
   Create `~/Library/LaunchAgents/com.roomdeck.server.plist` with `<key>ProgramArguments</key>` as an array (`[<PYTHON_BIN>, "-m", "roomdeck.server"]`), `<key>WorkingDirectory</key>` set to `<REPO_DIR>`, `<key>EnvironmentVariables</key>` setting `PATH` so Homebrew `tmux` and user CLIs are found (handles both Apple Silicon `/opt/homebrew/bin` and Intel `/usr/local/bin`), `<key>RunAtLoad</key><true/>`, and `<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>`. Load with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.roomdeck.server.plist`.
 
-### 4. Safe Remote Access (Phone / Tablet)
+## Optional: Safe Remote Access (Phone / Tablet)
 
-Ask the user if they want to access `roomdeck` from a phone or another device.
-- **Recommended**: Keep `roomdeck` bound strictly to `127.0.0.1:7690` and expose it only through an authenticated tunnel or HTTPS reverse proxy (e.g. `tailscale serve --bg 7690` — note that Tailscale Serve grants access to peers allowed by your tailnet ACL policy, and on Windows/WSL2 Tailscale must run inside the same WSL2 distro to reach WSL's `127.0.0.1:7690`).
+Configure this only when the user requests another device. The examples use the managed launcher port. Use the actual upstream port for a manual service.
+- **Recommended**: Keep `roomdeck` bound strictly to `127.0.0.1:7691` and expose it only through an authenticated tunnel or HTTPS reverse proxy (e.g. `tailscale serve --bg 7691` — Tailscale Serve grants access to peers allowed by your tailnet ACL policy, and on Windows/WSL2 Tailscale must run inside the same WSL2 distro to reach WSL's `127.0.0.1:7691`).
 - Add the proxy hostname and origin to `~/.config/roomdeck/config.json`:
   ```json
   "site": {
     "hosts": ["localhost", "127.0.0.1", "my-machine.tailnet.ts.net"],
-    "origins": ["http://localhost:7690", "http://127.0.0.1:7690", "https://my-machine.tailnet.ts.net"],
+    "origins": ["http://localhost:7691", "http://127.0.0.1:7691", "https://my-machine.tailnet.ts.net"],
     "devices": []
   }
   ```
-- `site.devices`: `[]` allows direct loopback connections only (no `X-Forwarded-For` client allowlist). When behind a reverse proxy that strips/overwrites untrusted incoming `X-Forwarded-For` headers and enforces its own authentication (such as Tailscale Serve), set `"devices": null` to rely on the proxy's auth, or list allowed client IPs in `"devices"`. Never trust `X-Forwarded-For` if direct clients can reach the server.
-- **Single-user workstation only (no local auth)**: Even when bound to `127.0.0.1`, any local process running on the same machine can send keystrokes to any `tmux` session on the configured socket without authentication. Do **not** run `roomdeck` on shared or multi-user Linux hosts. To isolate `roomdeck` from your other `tmux` sessions, set `ROOMDECK_TMUX_SOCKET` to a dedicated socket path.
+- `site.devices`: `[]` allows direct loopback connections only (no `X-Forwarded-For` client allowlist). When behind a reverse proxy that strips/overwrites untrusted incoming `X-Forwarded-For` headers and enforces its own authentication (such as Tailscale Serve), set `"devices": null` to rely on the proxy's auth, or list allowed client IPs in `"devices"`. Configure the proxy to preserve the external Host and overwrite forwarded client information. Remote hosts with a device list require a matching forwarded address. Never trust `X-Forwarded-For` if direct clients can reach the server.
+- **Single-user workstation only (no local auth)**: Even when bound to `127.0.0.1`, any local process running on the same machine can send keystrokes to any `tmux` session on the configured socket without authentication. Do **not** run `roomdeck` on shared or multi-user Linux hosts. The launcher isolates its rooms on a dedicated socket.
 - **Never** bind `roomdeck` to `0.0.0.0` — it has no built-in login screen and grants interactive shell access.
 
-> **セキュリティ注意**: `127.0.0.1` のみに待ち受けていても、同じ PC 上の別プロセスからは認証なしで対象ソケット上の全 `tmux` セッションへ入力できます。個人専用の端末（macOS / 個人用 Linux・WSL2）でお使いいただき、複数人で共有する Linux サーバーでは使用しないでください。通常の `tmux` と分けたい場合は `ROOMDECK_TMUX_SOCKET` で専用ソケットを指定してください。
+> **セキュリティ注意**: `127.0.0.1` のみに待ち受けていても、同じ PC 上の別プロセスからは認証なしで対象ソケット上の全 `tmux` セッションへ入力できます。個人専用の端末（macOS / 個人用 Linux・WSL2）でお使いいただき、複数人で共有する Linux サーバーでは使用しないでください。起動スクリプトは専用ソケットを使用します。
 
-### 5. URL Modes
+## URL Modes
 
 - `/?mobile=1` — Single-pane mobile layout with touch-friendly controls.
 - `/?embed=1&room=<name>` — Single-pane embed layout (sidebar hidden) focused on a specific tmux session (`<name>` must match `^[A-Za-z0-9_.-]{1,64}$`).

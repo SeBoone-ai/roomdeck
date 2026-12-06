@@ -1,0 +1,253 @@
+"""Install and launch RoomDeck from an extracted source tree on a POSIX host."""
+
+import argparse
+import errno
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+SOURCE = Path(__file__).resolve().parent
+DATA = (Path.home() / ".local/share/roomdeck").resolve()
+CURRENT = DATA / "current"
+VERSIONS = DATA / "versions"
+STATE = Path(os.environ.get("ROOMDECK_STATE") or Path.home() / ".local/state/roomdeck").resolve()
+CONTROL = STATE / "web.sock"
+FILES = ("install.py", "launch.sh", "launch.ps1", "roomdeck/__init__.py", "roomdeck/room.py",
+         "roomdeck/server.py", "roomdeck/static/index.html", "roomdeck/static/deck.js",
+         "roomdeck/static/deck.css", "roomdeck/static/themes.js", "roomdeck/static/try.html",
+         "roomdeck/static/tasks.html", "roomdeck/static/tasks.js", "roomdeck/static/tasks.css")
+
+
+def digest(folder):
+    total = hashlib.sha256()
+    for name in FILES:
+        total.update(hashlib.sha256((folder / name).read_bytes()).digest())
+    return total.hexdigest()
+
+
+def stage():
+    wanted = digest(SOURCE)
+    if CURRENT.is_symlink() and CURRENT.resolve().parent == VERSIONS:
+        try:
+            if digest(CURRENT) == wanted:
+                return CURRENT.resolve()
+        except FileNotFoundError:
+            pass
+    folder = Path(tempfile.mkdtemp(prefix=wanted[:12] + "-", dir=VERSIONS))
+    try:
+        for name in FILES:
+            target = folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(SOURCE / name, target)
+        if digest(folder) != wanted:
+            raise ValueError("source changed during copy")
+    except BaseException:
+        shutil.rmtree(folder)
+        raise
+    return folder
+
+
+def control(*args):
+    return subprocess.run(["tmux", "-f", "/dev/null", "-S", str(CONTROL), *args],
+                          capture_output=True, text=True, timeout=8)
+
+
+LAUNCH_ENV = ("ROOMDECK_PORT", "ROOMDECK_HOST", "ROOMDECK_CONFIG", "ROOMDECK_STATE",
+              "ROOMDECK_TMUX_SOCKET", "PATH", "ROOMDECK_LAUNCH_KEY", "ROOMDECK_BUILD_ID")
+
+
+def running():
+    if not CONTROL.exists():
+        return None
+    proc = control("list-sessions", "-F", "#{session_name}")
+    if proc.returncode:
+        if "no server running" in proc.stderr or "Connection refused" in proc.stderr:
+            return None
+        raise ValueError(proc.stderr.strip())
+    if proc.stdout.strip() != "web":
+        raise ValueError(f"Unexpected tmux sessions on {CONTROL}. Choose a separate ROOMDECK_STATE.")
+    path = Path(control("display-message", "-p", "-t", "=web:", "#{pane_current_path}").stdout.strip())
+    if path.parent != VERSIONS:
+        raise ValueError(f"Unrecognized web process on {CONTROL}")
+    values = {}
+    for key in LAUNCH_ENV:
+        line = control("show-environment", "-t", "=web", key).stdout.rstrip("\n")
+        if not line.startswith(key + "="):
+            raise ValueError(f"Unrecognized web session on {CONTROL}")
+        values[key] = line.partition("=")[2]
+    return path, values
+
+
+def origin(port):
+    return f"http://127.0.0.1:{port}"
+
+
+def ready(values):
+    conn = http.client.HTTPConnection("127.0.0.1", int(values["ROOMDECK_PORT"]), timeout=1)
+    try:
+        conn.request("GET", "/api/ready", headers={"Origin": origin(values["ROOMDECK_PORT"])})
+        res = conn.getresponse()
+        return res.status == 200 and json.loads(res.read(1024)).get("buildId") == values["ROOMDECK_BUILD_ID"]
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def ensure_free(port):
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+            sock.listen()
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE:
+                raise ValueError(f"{origin(port)} is occupied. Set ROOMDECK_PORT to an unused port and repeat.") from exc
+            raise
+
+
+def stop_web():
+    result = control("kill-session", "-t", "=web")
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+
+
+def settings(port):
+    config = Path(os.environ.get("ROOMDECK_CONFIG") or Path.home() / ".config/roomdeck/config.json").resolve()
+    raw = config.read_bytes() if config.exists() else b"{}"
+    cfg = json.loads(raw)
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("site", {}), dict):
+        raise ValueError(f"Expected an object in {config}")
+    site = cfg.get("site", {})
+    hosts = site.get("hosts", ["127.0.0.1"])
+    origins = site.get("origins", [origin(port)])
+    if (not isinstance(hosts, list) or "127.0.0.1" not in hosts
+            or not isinstance(origins, list) or origin(port) not in origins):
+        raise ValueError(f"{config} must permit host 127.0.0.1 and origin {origin(port)}")
+    rooms = Path(os.environ.get("ROOMDECK_TMUX_SOCKET") or STATE / "rooms.sock").resolve()
+    if rooms == CONTROL.resolve() or (rooms.exists() and CONTROL.exists() and rooms.samefile(CONTROL)):
+        raise ValueError("Room and web control sockets must differ")
+    values = dict(ROOMDECK_PORT=str(port), ROOMDECK_HOST="127.0.0.1", ROOMDECK_CONFIG=str(config),
+                  ROOMDECK_STATE=str(STATE), ROOMDECK_TMUX_SOCKET=str(rooms), PATH=os.environ["PATH"])
+    signature = hashlib.sha256(raw + json.dumps(values, sort_keys=True).encode()).hexdigest()
+    return dict(values, ROOMDECK_LAUNCH_KEY=signature, ROOMDECK_BUILD_ID=uuid.uuid4().hex)
+
+
+def start(folder, values):
+    args = [arg for k, v in values.items() for arg in ("-e", f"{k}={v}")]
+    result = control("new-session", "-d", "-s", "web", "-c", str(folder), *args,
+                     "--", sys.executable, "-I", "-B", str(folder / "install.py"), "--serve")
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if ready(values):
+            return
+        if control("has-session", "-t", "=web").returncode:
+            break
+        time.sleep(0.1)
+    raise ValueError(f"Startup at {origin(values['ROOMDECK_PORT'])} failed. See {STATE / 'server.log'}")
+
+
+def stop_candidate(build_id):
+    result = control("list-sessions", "-F", "#{session_name} #{session_id} #{ROOMDECK_BUILD_ID}")
+    if result.returncode:
+        if not CONTROL.exists() or any(msg in result.stderr for msg in ("no server running", "Connection refused", "No such file")):
+            return
+        raise ValueError(result.stderr.strip())
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == "web" and fields[2] == build_id:
+            sid = fields[1]
+            result = control("if-shell", "-F", "-t", sid, "#{==:#{ROOMDECK_BUILD_ID}," + build_id + "}",
+                             f"kill-session -t '{sid}'")
+            if result.returncode:
+                raise ValueError(result.stderr.strip())
+
+
+def install(stop):
+    old = running()
+    if stop:
+        if old:
+            stop_web()
+        print("RoomDeck web server stopped." if old else "RoomDeck web server is already stopped.")
+        return
+    port = int(os.environ.get("ROOMDECK_PORT", "7691"))
+    if not 1 <= port <= 65535:
+        raise ValueError("ROOMDECK_PORT must be between 1 and 65535")
+    values = settings(port)
+    if not old or old[1]["ROOMDECK_PORT"] != str(port):
+        ensure_free(port)
+    if CURRENT.is_symlink():
+        if CURRENT.resolve().parent != VERSIONS:
+            raise ValueError(f"Unexpected installation link at {CURRENT}")
+    elif CURRENT.exists():
+        raise ValueError(f"User-owned path at {CURRENT}. Move it before installing.")
+    folder = stage()
+    if (old and folder == old[0] and values["ROOMDECK_LAUNCH_KEY"] == old[1]["ROOMDECK_LAUNCH_KEY"]
+            and ready(old[1])):
+        print(f"RoomDeck already running: {origin(port)}/")
+        return
+
+    if old:
+        stop_web()
+    link = DATA / (".current-" + uuid.uuid4().hex)
+    try:
+        start(folder, values)
+        if CURRENT.resolve() != folder:
+            link.symlink_to(folder)
+            link.replace(CURRENT)
+    except Exception as exc:
+        stop_candidate(values["ROOMDECK_BUILD_ID"])
+        if old:
+            try:
+                start(*old)
+            except (OSError, ValueError, subprocess.SubprocessError) as recovery:
+                raise ValueError(f"{exc}. Previous server restart failed: {recovery}. Rerun sh {CURRENT / 'launch.sh'}") from exc
+            raise ValueError(f"{exc}. Previous server restored at {origin(old[1]['ROOMDECK_PORT'])}/") from exc
+        raise
+    finally:
+        link.unlink(missing_ok=True)
+    print(f"RoomDeck ready: {origin(port)}/")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stop", action="store_true")
+    args = parser.parse_args()
+    if not shutil.which("tmux"):
+        raise ValueError("RoomDeck requires tmux 3.2 or newer in this environment.")
+    version = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=5)
+    match = re.match(r"tmux (?:next-)?(\d+)\.(\d+)", version.stdout)
+    if version.returncode or not match or tuple(map(int, match.groups())) < (3, 2):
+        raise ValueError("Install tmux 3.2 or newer in the environment running RoomDeck.")
+    VERSIONS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (DATA / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install(args.stop)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--serve"]:
+        with (STATE / "server.log").open("a") as log:
+            os.dup2(log.fileno(), 2)
+        sys.path.insert(0, str(SOURCE))
+        from roomdeck import server
+        server.main(first_room=True)
+    else:
+        try:
+            main()
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            sys.exit(f"RoomDeck: {error}")

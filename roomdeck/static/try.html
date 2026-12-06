@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RoomDeck · Try it</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f1;color:#192f30;font:17px/1.65 "Source Sans 3",system-ui,sans-serif}header,main{max-width:800px;margin:auto;padding:18px 26px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}header b{font:bold 25px Georgia,serif}main{margin:24px auto}small{font-size:14px;color:#48615f}h1{font-size:clamp(27px,4vw,38px);line-height:1.3;margin:0 0 10px}p{margin:8px 0 16px;overflow-wrap:anywhere}article{background:white;padding:20px 24px;margin:14px 0;border-left:4px solid #acbbb4}article:first-of-type{border-color:#167361}h2{font-size:21px;margin:4px 0}button,.primary{font:inherit;cursor:pointer;color:#174b41;background:white;border:1px solid #54776e;border-radius:4px;padding:6px 14px;margin:3px 6px 3px 0}.primary{background:#175d50;color:white;display:inline-block;text-decoration:none}a{color:#185647}button:focus-visible,a:focus-visible{outline:3px solid #b45e19;outline-offset:3px}footer{margin-top:24px;display:flex;align-items:center;flex-wrap:wrap;gap:8px}header button{white-space:nowrap}textarea{width:100%;font:inherit;padding:8px}nav{display:flex;align-items:center;gap:12px} @media(max-width:500px){header,main{padding:14px}main{margin:10px auto}article{padding:16px}nav{gap:6px}}
+</style></head>
+<body><header><b>RoomDeck</b><nav><small id="badge"></small><button id="lang"></button></nav></header><main><h1 id="title" tabindex="-1"></h1><div id="content"></div><footer id="foot"></footer></main>
+<script>
+'use strict';
+const params = new URLSearchParams(location.search);
+let japanese = (params.get('lang') || navigator.language).startsWith('ja');
+const t = (ja,en) => japanese ? ja : en;
+const get = id => document.getElementById(id);
+const repo = 'https://github.com/SeBoone-ai/roomdeck';
+const localTasks = params.get('from') === 'tasks' && location.pathname.endsWith('/static/try.html') && /^https?:$/.test(location.protocol);
+function node(tag,text) {const n=document.createElement(tag); n.textContent=text;return n;}
+function button(label,fn,primary=false) {const b=node('button',label);b.onclick=fn;if(primary)b.className='primary';return b;}
+function link(label,url,external=false) {const a=node('a',label);a.href=url;if(external){a.target='_blank';a.rel='noopener';}return a;}
+function nav(label,path,primary=false) {const a=link(label,'#'+path);if(primary)a.className='primary';return a;}
+function render() {
+  document.documentElement.lang=japanese?'ja':'en';
+  get('lang').textContent=t('English','日本語');
+  const main=get('content'), foot=get('foot');
+  main.replaceChildren();foot.replaceChildren();
+  const route=location.hash.slice(1) || 'demo';
+  const demo=['demo','terminal','station','library'].includes(route);
+  get('badge').textContent=demo?t('操作サンプル','Interactive example'):t('セットアップ','Setup');
+  function heading(ja,en){get('title').textContent=t(ja,en);}
+  function paragraph(ja,en){main.append(node('p',t(ja,en)));}
+  function next(ja,en,path){main.append(nav(t(ja,en),path,true));}
+  const prompt=repo+t(' 使えるようにして',' Set it up for me');
+  if(demo){
+    heading('AIに頼んだ仕事','Your AI tasks');
+    const inTerminal=route==='terminal';
+    const answered=route==='station' || route==='library';
+    if (inTerminal) heading('読書会の案内を書く · 端末','Book club invitation · Terminal');
+    paragraph(inTerminal?'AIからの質問に、この端末で返事をします。':answered?'返事待ちはありません。案内文が届きました。':'2件のうち、1件があなたの返事を待っています。',inTerminal?'Reply to the AI in this terminal.':answered?'No replies needed. Your invitation is ready.':'One of your two tasks needs a reply.');
+    const card=node('article','');
+    card.append(node('small',answered?t('完了','Done'):t('返事待ち','Needs your reply')),node('h2',t('読書会の案内を書く','Write a book club invitation')));
+    if(answered){
+      const at=route==='station'?t('駅前','the station'):t('図書館の入口','the library entrance');
+      card.append(node('p',t('土曜日の14時に'+at+'でお会いしましょう。好きな本を一冊お持ちください。','Meet us at '+at+' on Saturday at 2 pm. Bring a book you love.')),nav(t('もう一度試す','Try again'),'demo'));
+    }else if (!inTerminal){
+      card.append(nav(t('端末で返事をする','Reply in terminal'),'terminal',true));
+    }else{
+      card.append(node('p',t('AI「集合場所は、図書館の入口と駅前のどちらにしますか？」','AI: Where should we meet, the library entrance or the station?')),nav(t('図書館の入口','Library entrance'),'library',true),nav(t('駅前','The station'),'station',true));
+    }
+    const other=node('article','');other.append(node('small',t('作業中','Working')),node('h2',t('読書会で話したい質問を考える','Prepare book club discussion questions')));
+    main.append(card);
+    if (!inTerminal) main.append(other);
+    if (inTerminal) foot.append(nav(t('← 依頼一覧','← Task list'),'demo'));
+    main.append(node('small',t('これは操作例です。自分のPCでは依頼を開き、AIの端末で返答してから「依頼一覧」で戻ります。','On your computer, open the task, reply in the AI terminal, then return to the task list.')));
+    foot.append(nav(t('自分のPCで使う','Use on my computer'),'setup',true));
+  } else if(route==='setup'){
+    heading('ふだん、どこでAIを使っていますか？','How do you use AI today?');
+    next('PCでファイル操作を頼める','My AI can work with files on my PC','copy');
+    next('ブラウザで会話している','I use a chat website','os');
+  } else if(route==='os'){
+    heading('お使いのPCは？','Which computer are you using?');
+    for(const [label,id] of [['Windows','windows'],['Mac','mac'],['Linux','linux']]) next(label,label,id);
+  } else if(route==='windows'){
+    heading('Windowsで使う準備','Prepare Windows');
+    paragraph('RoomDeckはWindows内のLinux環境（WSL2）で動きます。お持ちなら次へ進めます。初めてならMicrosoftの手順でUbuntuを入れ、必要な再起動と初回ユーザー作成を済ませてここに戻ります。','RoomDeck runs inside WSL2. If needed, follow Microsoft’s steps to install Ubuntu, restart and create your Linux user. Then return here.');
+    main.append(link(t('Microsoftの手順','Microsoft instructions'),'https://learn.microsoft.com/windows/wsl/install',true),node('p',''));
+    next('WSL2を用意できた','WSL2 is ready','ai-windows');
+  } else if(['mac','linux','ai-windows','ai'].includes(route)){
+    heading('PCで使うAIを設定する','Set up an AI on this computer');
+    const runtime = params.get('runtime');
+    if (route === 'ai-windows' || runtime === 'wsl') {
+      const distro = params.get('distro');
+      const command = distro ? 'wsl.exe -d "' + distro + '"' : 'wsl.exe -d <distribution>';
+      paragraph('PowerShellで wsl.exe -l -v を実行し、RoomDeckと同じバージョン2の環境を確認します。'+command+' で開いたLinux端末内でAIをインストールし、サインインしてください。','Run wsl.exe -l -v in PowerShell. Open the same version-2 distribution as RoomDeck with '+command+' and install and sign in to the AI inside that Linux terminal.');
+    } else if (route === 'mac' || runtime === 'Darwin') {
+      paragraph('Macの「ターミナル」を開き、RoomDeckを起動したユーザーでAIを設定します。','Open Terminal on your Mac and set up the AI as the user running RoomDeck.');
+    } else {
+      paragraph('RoomDeckを起動したLinuxのターミナルでAIを設定します。','Open the Linux terminal where you launched RoomDeck and install the AI there.');
+    }
+    paragraph('使いたいAIの公式手順を開き、インストールとサインインが済んだらこの画面へ戻ってください。利用には各サービスの契約条件が適用されます。','Follow your provider’s steps to install and sign in, then return here. Your provider’s account terms apply.');
+    main.append(link('Codex','https://developers.openai.com/codex/cli/',true),document.createTextNode('　'),link('Claude Code','https://code.claude.com/docs/en/quickstart',true),node('p',''));
+    if(localTasks)main.append(link(t('依頼画面に戻って確認','Check the task screen again'),'tasks.html'));
+    else next('サインインできた','I have signed in','copy');
+  } else if(route==='copy'){
+    heading('この一行をPCのAIに渡す','Give this line to the AI on your computer');
+    paragraph('候補ZIPを使うときは、展開したフォルダをAIで開くかZIPを添付してから送ります。公開URLだけを渡した場合は公開中の版が入ります。','For a candidate ZIP, open its extracted folder in your agent or attach the ZIP first. A URL alone installs the published version.');
+    const field=node('textarea','');field.readOnly=true;field.rows=2;field.value=prompt;field.setAttribute('aria-label',t('セットアップの依頼文','Setup request'));
+    const status=node('p','');status.setAttribute('role','status');
+    main.append(field,button(t('依頼文をコピー','Copy request'),async()=>{
+      try{await navigator.clipboard.writeText(prompt);status.textContent=t('コピーしました。PCを操作できるAIに貼り付けて送ってください。','Copied. Paste it into your local agent and send.');}
+      catch{field.focus();field.select();status.textContent=t('依頼文を選択しました。コピーしてAIに貼り付けてください。','Text selected. Copy it and paste it into your agent.');}
+    },true),status);
+  } else {location.replace('#demo');return;}
+  if(!demo)foot.append(nav(t('操作例に戻る','Back to the example'),'demo'));
+  if(localTasks && !['mac','linux','ai-windows','ai'].includes(route))foot.append(document.createTextNode('　'),link(t('依頼一覧','My tasks'),'tasks.html'));
+}
+get('lang').onclick=()=>{
+  japanese=!japanese;
+  const url=new URL(location.href);
+  url.searchParams.set('lang',japanese?'ja':'en');
+  try { history.replaceState(null,'',url); } catch {}
+  render();
+};
+window.addEventListener('hashchange',()=>{render();get('title').focus();});
+render();
+</script></body></html>

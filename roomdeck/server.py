@@ -2,6 +2,8 @@
 """RoomDeck server: serves the deck UI and bridges it to tmux rooms via capture-pane / send-keys."""
 
 import hashlib
+import ipaddress
+import platform
 import itertools
 import json
 import os
@@ -227,6 +229,14 @@ def history(session, count):
     return split_lines(result.stdout)
 
 
+def pane_target(session):
+    return session.pane if isinstance(session, room.InputTarget) else f"={session}:"
+
+
+def input_command(session, *args):
+    return session.run(*args) if isinstance(session, room.InputTarget) else room.tmux(*args)
+
+
 def send_keys(session, keys):
     if not isinstance(keys, list) or not keys or not all(k in KEYS for k in keys):
         raise ValueError("key not allowed")
@@ -235,7 +245,7 @@ def send_keys(session, keys):
         if wheel:
             send_wheel(session, group)
             continue
-        result = room.tmux("send-keys", "-t", f"={session}:", *group)
+        result = input_command(session, "send-keys", "-t", pane_target(session), *group)
         if result.returncode:
             raise RuntimeError(result.stderr.strip())
 
@@ -246,28 +256,28 @@ def send_wheel(session, steps):
         "display-message",
         "-p",
         "-t",
-        f"={session}:",
+        pane_target(session),
         "#{mouse_any_flag} #{mouse_sgr_flag} #{pane_width} #{pane_height}",
     ).stdout.split()
     if len(info) != 4 or info[:2] != ["1", "1"]:
         return
     x, y = max(1, int(info[2]) // 2), max(1, int(info[3]) // 3)
-    result = room.tmux("send-keys", "-t", f"={session}:", "-l", "--", "".join(f"\x1b[<{WHEEL[k]};{x};{y}M" for k in steps))
+    result = input_command(session, "send-keys", "-t", pane_target(session), "-l", "--", "".join(f"\x1b[<{WHEEL[k]};{x};{y}M" for k in steps))
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
 
 
-def send_text(session, text):
+def send_text(session, text, *, paste=False):
     if not isinstance(text, str) or not text or len(text) > TEXT_MAX:
         raise ValueError("bad text")
-    # tmux treats a trailing ";" in an argument as a command separator, so route it through a paste buffer.
-    if "\n" not in text and "\r" not in text and not text.endswith(";"):
-        result = room.tmux("send-keys", "-t", f"={session}:", "-l", "--", text)
-    else:
-        buffer = f"roomdeck-{session}-{uuid.uuid4().hex[:12]}"
-        result = room.tmux("load-buffer", "-b", buffer, "-", input_text=text.replace("\r\n", "\n"))
-        if result.returncode == 0:
-            result = room.tmux("paste-buffer", "-p", "-d", "-b", buffer, "-t", f"={session}:")
+    buffer = "input-" + uuid.uuid4().hex
+    result = room.tmux("load-buffer", "-b", buffer, "-", input_text=text.replace("\r\n", "\n"))
+    if result.returncode == 0:
+        try:
+            bracket = ["-p"] if paste or "\n" in text or "\r" in text else []
+            result = input_command(session, "paste-buffer", *bracket, "-d", "-b", buffer, "-t", pane_target(session))
+        finally:
+            room.tmux("delete-buffer", "-b", buffer)
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
 
@@ -294,7 +304,12 @@ def load_site():
     site = dict(DEFAULT_SITE, **(given if isinstance(given, dict) else {}))
     texts = lambda key: [v for v in site.get(key) or [] if isinstance(v, str)]
     origins = [o for o in texts("origins") if SITE_ORIGIN_RE.fullmatch(o)]
-    devices = None if site.get("devices") is None else set(texts("devices"))
+    devices = None
+    if site.get("devices") is not None:
+        try:
+            devices = {ipaddress.ip_address(value.strip()) for value in texts("devices")}
+        except ValueError:
+            devices = set()
     return set(texts("hosts")), set(origins), devices
 
 
@@ -339,6 +354,7 @@ ALLOWED_HOSTS, ALLOWED_ORIGINS, DEVICES = load_site()
 
 
 def room_rows():
+    buffers = set(room.tmux("list-buffers", "-F", "#{buffer_name}").stdout.splitlines())
     rows = []
     for row in room.sessions():
         kind = room.kind_of(row["name"])
@@ -348,7 +364,7 @@ def room_rows():
             state = "unknown"
         if row["name"] == room.WATCH and state == "input":
             state = "standby"
-        rows.append(dict(row, client=kind, state=state, stateLabel=room.STATES[state]))
+        rows.append(dict(row, draft=("draft-" + row["id"]) in buffers, client=kind, state=state, stateLabel=room.STATES[state]))
     return rows
 
 
@@ -484,11 +500,27 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _allowed(self, post, content_type="application/json"):
-        if urlsplit("//" + self.headers.get("Host", "")).hostname not in ALLOWED_HOSTS:
+        hosts = self.headers.get_all("Host") or []
+        if len(hosts) != 1:
             return False
-        forwarded = self.headers.get("X-Forwarded-For")
-        if DEVICES is not None and forwarded is not None and forwarded.split(",")[-1].strip() not in DEVICES:
+        try:
+            host = urlsplit("//" + hosts[0]).hostname
+        except ValueError:
             return False
+        if host not in ALLOWED_HOSTS:
+            return False
+        forwarded = self.headers.get_all("X-Forwarded-For")
+        direct = (not forwarded and host in {"localhost", "127.0.0.1", "::1"} and
+                  ipaddress.ip_address(self.client_address[0]).is_loopback)
+        if DEVICES is not None and not direct:
+            if not forwarded:
+                return False
+            try:
+                device = ipaddress.ip_address(",".join(forwarded).rsplit(",", 1)[-1].strip())
+            except ValueError:
+                return False
+            if device not in DEVICES:
+                return False
         if post:
             return (
                 self.headers.get("Origin") in ALLOWED_ORIGINS
@@ -527,12 +559,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r"[a-z0-9-]+\.(html|css|js|png)", name) or not file.is_file():
                     return self._send(404, {"error": "not found"})
                 return self._send(200, file.read_bytes(), STATIC_TYPES[file.suffix])
+            if path == "/api/ready":
+                return self._send(200, {"buildId": build_id()})
             if path == "/api/rooms":
                 return self._send(
                     200,
                     {
                         "rooms": room_rows(),
-                        "clients": sorted(room.clients()),
+                        "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
+                        "clients": room.available_clients(),
+                        "taskClients": room.task_clients(),
+                        "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                         "home": str(Path.home()),
                         "commands": load_commands(),
                         "buildId": build_id(),
@@ -573,6 +610,10 @@ class Handler(BaseHTTPRequestHandler):
             if length > TEXT_MAX * 4:
                 return self._send(413, {"error": "too large"})
             body = json.loads(self.rfile.read(length) or b"{}")
+            if path == "/api/task":
+                identity = uuid.uuid4().hex
+                name = room.open_task(body.get("client"), body.get("prompt"), body.get("dir"), identity=identity)
+                return self._send(200, {"room": name, "id": identity})
             if path == "/api/open":
                 name = room.open_room(
                     body.get("client", ""),
@@ -582,16 +623,24 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 return self._send(200, {"room": name})
             session = room.check_session(body.get("room"))
-            if path == "/api/keys":
-                send_keys(session, body.get("keys"))
+            identity = body.get("id")
+            if path in {"/api/keys", "/api/text", "/api/draft"}:
+                target = room.input_target(session, identity)
+            if path == "/api/draft":
+                result = target.run("paste-buffer", "-p", "-d", "-b", "draft-" + identity, "-t", target.pane)
+                if result.returncode:
+                    raise ValueError("Draft unavailable. Reopen the task list.")
+            elif path == "/api/keys":
+                send_keys(target, body.get("keys"))
             elif path == "/api/text":
-                send_text(session, body.get("text"))
+                send_text(target, body.get("text"), paste=body.get("paste") is True)
             elif path == "/api/label":
                 room.set_label(session, body.get("label", ""))
             elif path == "/api/resize":
                 resize(session, body.get("cols", 0), body.get("rows", 0))
             elif path == "/api/close":
-                room.close_room(session, force=True)
+                room.input_target(session, identity)
+                room.close_room(session, force=True, identity=identity)
             else:
                 return self._send(404, {"error": "not found"})
             wake(session)
@@ -692,10 +741,13 @@ class Handler(BaseHTTPRequestHandler):
                 watch_end(session)
 
 
-def main():
+def main(first_room=False):
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
-    server.serve_forever()
+    with server:
+        if first_room and not room.sessions():
+            room.open_first_shell()
+        server.serve_forever()
 
 
 if __name__ == "__main__":

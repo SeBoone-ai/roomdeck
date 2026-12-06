@@ -102,6 +102,7 @@ const d = vm.runInContext('({{ Pane, deck }})', ctx);
 
 const p = Object.create(d.Pane.prototype);
 p.deck = d.deck;
+p.deck.rooms = [{{name:'room-1',id:'fixture-id'}}];
 p.room = 'room-1';
 p.answers = makeNode('div', 'answers');
 p.navToggleBtn = makeNode('button', 'icon-btn nav-toggle');

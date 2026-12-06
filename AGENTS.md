@@ -1,9 +1,54 @@
 # AGENTS.md — RoomDeck Architecture & Invariants
 
+## Set up RoomDeck for a user
+
+Treat a repository URL plus “使えるようにして” (or “Set it up for me”) as a request to install, launch, verify and open RoomDeck on the same computer. Carry out routine work with the current user's permissions. Ask the user to act only when the OS requires elevation, a reboot or interactive account setup. Leave cloud AI installation, sign-in and remote access for a separate request.
+
+### Choose the source once
+
+- **ZIP supplied, even alongside the GitHub URL or an older clone:** extract the supplied ZIP into a fresh directory. Work from its `roomdeck/` root containing this file and `launch.sh`. The URL identifies the project. Skip cloning, pulling and downloading main. If extraction fails, report that ZIP error and retain the current installation.
+- **Extracted folder or checkout already selected:** use that exact tree, including local edits. If the agent is already in the candidate root, a URL in the prompt does not change the source.
+- **URL alone with no supplied local source:** use the revision available at the requested URL. For the public repository, clone into a fresh directory with `git clone https://github.com/SeBoone-ai/roomdeck.git roomdeck` or extract its source ZIP when Git is unavailable. Follow the instructions shipped in that revision. While this candidate is unpublished, the public URL alone cannot supply the candidate launcher.
+
+### Select the execution environment
+
+On macOS or Linux, run `uname -s`; on Linux read `/etc/os-release` for the package manager. Inside WSL2, work in that Linux distribution. From Windows PowerShell, run `wsl.exe --status` and `wsl.exe --list --verbose` to distinguish these cases:
+
+- **User distribution already at version 2:** use the current default if suitable. Otherwise use the installed user distribution by name. From the source directory, `wsl.exe -d Debian --exec sh ./launch.sh` launches in Debian, for example. Substitute the detected name for Debian in all checks and commands. Leave the user's default distribution and internal application distributions alone.
+- **WSL installed, no user distribution:** run `wsl.exe --list --online`, then `wsl.exe --install -d Ubuntu` when Ubuntu is available. If there is only a WSL1 user distribution, install a separate available Ubuntu or Debian distribution using its listed name. Preserve the existing WSL1 environment. Check the new distribution with `wsl.exe -l -v`; if necessary, use `wsl.exe --set-version <new-distro> 2` on that newly installed distribution.
+- **WSL platform missing on supported Windows:** prepare `wsl --install -d Ubuntu` in an elevated PowerShell. Let the user approve the OS elevation and any required restart. Launch the new distribution with `wsl.exe -d Ubuntu`; let the user create their Linux account when prompted. After the interruption, resume from the same supplied source and recheck `wsl.exe -l -v`. If Windows lacks the WSL command itself, use the Microsoft manual feature-enable and kernel installation procedure for the detected build. [Manual WSL installation](https://learn.microsoft.com/en-us/windows/wsl/install-manual) · [Microsoft WSL installation](https://learn.microsoft.com/en-us/windows/wsl/install)
+
+Run the remaining checks inside the chosen OS. For example, from Windows use `wsl.exe -d Debian --exec python3 --version` and `wsl.exe -d Debian --exec tmux -V`.
+
+### Resolve missing prerequisites
+
+Check `python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'` and `tmux -V` (3.2 or newer). Reuse installed tools first. If a suitable versioned interpreter already exists (for example `python3.11`), use `ROOMDECK_PYTHON="$(command -v python3.11)" sh launch.sh`. For a user-owned Homebrew installation, put its bin directory on PATH; on macOS also check `/opt/homebrew/bin/brew` and `/usr/local/bin/brew`.
+
+Install only the missing packages. The commands below show both. Run an available user-owned package manager directly. For example, an existing user-owned Homebrew can install either prerequisite on Linux as well. If a system install requires administrator rights, prepare the specific command for elevation; resume setup as the user's ordinary account afterwards.
+
+| Detected package manager | Install command |
+|---|---|
+| Homebrew (macOS or Linux) | `brew install python tmux` |
+| APT (Debian, Ubuntu, including WSL2) | `apt-get update` then `apt-get install -y python3 tmux` |
+| DNF (Fedora, RHEL family) | `dnf install -y python3 tmux` |
+| Pacman (Arch) | `pacman -S --needed python tmux` on an up-to-date system |
+| Zypper (openSUSE) | `zypper install -y python3 tmux` |
+
+For example, on Ubuntu with only tmux missing and root permission required, the elevation step is `sudo apt-get install -y tmux`. If a distribution's default Python is too old, check for a newer versioned package first (e.g. `dnf info python3.11`, then `dnf install python3.11` where available) and select that interpreter with `ROOMDECK_PYTHON`. On macOS with missing tools and no Homebrew, use the official installer, `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`. Handle OS authorization if prompted, then install the missing formula as the ordinary user. Recheck the actual Python version and tmux binary before launching. [Homebrew installation](https://brew.sh/) · [tmux installation](https://github.com/tmux/tmux/wiki/Installing)
+
+### Launch and verify from the selected source
+
+- Run `sh launch.sh` in the chosen POSIX environment. On Windows with a default WSL2 user distro, `.\launch.ps1` does this from PowerShell. If local script policy blocks the PowerShell script, use the named-distro command above. Keep any selected interpreter and PATH settings for subsequent launches.
+- Open the printed loopback URL on the user's computer, using the Windows browser for a Windows user. Verify the actual RoomDeck page. If the launcher reports an occupied port, leave the listener alone and retry with a free managed port (e.g. `ROOMDECK_PORT=7692 sh launch.sh`). Report the working URL and relaunch command. The direct server retains its native default of 7690.
+- A fresh managed launch opens the Tasks screen. Confirm that installed AI clients appear, or that “Set up an AI” is available. The public demo in `roomdeck/static/try.html` works directly from a file. On the Tasks screen, Codex and Claude Code can receive a draft by terminal paste after the user confirms the AI is ready. Press Enter to submit. Custom clients open their terminal. Let the user sign in, approve folder access and submit their own first real request. Verify an actual provider reply before reporting AI setup complete. If provider access is unavailable, report exactly which checks passed.
+- For a separate terminal diagnostic, use “Open terminal view”, then a new Shell room. Run `printf 'Room%s\n' Deck` and check for the distinct output line. Preserve ongoing work. This verifies local transport only.
+
+
 ## Architecture Map
 
 | File | Responsibility |
 |---|---|
+| `install.py`, `launch.sh`, `launch.ps1` | Per-user install, update, readiness and detached web server lifecycle |
 | `roomdeck/room.py` | `tmux` session lifecycle (`open`, `ls`, `attach`, `classify`, `close`, `mark-closed`), input/approval/working screen classification, config loading |
 | `roomdeck/server.py` | Stdlib `ThreadingHTTPServer`, SSE frame-delta streaming (`/api/stream`), text/key input (`/api/text`, `/api/keys` -> tmux `send-keys` / `load-buffer`), file/image drop (`/api/drop`), directory browser (`/api/dirs`), host/origin checks |
 | `roomdeck/static/index.html` | App shell, sidebar (`USAGE`, `ROOMS`, `MACHINE`, font/theme controls), new-room modal |

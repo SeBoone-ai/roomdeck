@@ -81,6 +81,54 @@ class RoomTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, room.EXIT_INVALID)
         self.assertEqual(room.sessions(), [])
 
+    def test_first_request_is_passed_only_to_supported_interactive_clients(self):
+        with mock.patch.object(room.shutil, "which", return_value="/bin/client"), mock.patch.object(room, "_open_room", return_value="room-1") as opened:
+            text = "--help\nplace by the station"
+            room.open_task("codex", text)
+            client, argv, directory, label, role = opened.call_args.args
+            self.assertEqual((client, argv, label, role), ("codex", ["codex"], "", None))
+            self.assertEqual(opened.call_args.kwargs["draft"], text)
+            self.assertTrue(Path(directory).is_dir())
+            self.assertNotEqual(Path(directory), Path.home())
+            for client, prompt in (("shell", text), ("quick", text), ("codex", " "), ("codex", "x\x00y")):
+                with self.assertRaises(room.RoomError):
+                    room.open_task(client, prompt)
+            self.assertEqual(opened.call_count, 1)
+
+    def test_private_drafts_folders_and_reused_room_number(self):
+        folder = Path(self.tmp.name)
+        (folder / "codex").symlink_to("/bin/cat")
+        text = "日本語\n'quoted';"
+        with mock.patch.dict(os.environ, {"PATH": str(folder) + os.pathsep + os.environ["PATH"]}):
+            name = room.open_task("codex", text)
+            row = room.sessions()[0]
+            target = room.input_target(name, row["id"])
+            self.assertEqual(row["label"], "依頼1")
+            self.assertEqual(room.tmux("show-buffer", "-b", "draft-" + row["id"]).stdout, text)
+            room.set_label(name, "quoted '#;")
+            self.assertEqual(room.sessions()[0]["label"], "quoted '#;")
+            second = room.open_task("codex", "next")
+            paths = [room.tmux("display-message", "-p", "-t", "="+n+":", "#{session_path}").stdout for n in (name, second)]
+            self.assertNotEqual(*paths)
+            room.close_room(name, force=True, identity=row["id"])
+            self.assertEqual(room.open_task("codex", directory=self.home), name)
+            with self.assertRaises(room.RoomError):
+                room.input_target(name, row["id"])
+            with self.assertRaises(room.RoomError):
+                target.run("display-message", "-p", "fixture")
+            self.assertNotIn("draft-" + row["id"], room.tmux("list-buffers", "-F", "#{buffer_name}").stdout)
+
+    def test_finished_guided_task_retains_output_without_opening_a_shell(self):
+        folder = Path(self.tmp.name)
+        binary = folder / "codex"
+        binary.write_text("#!/bin/sh\nprintf 'test client has ended\\n'\n")
+        binary.chmod(0o700)
+        with mock.patch.dict(os.environ, {"PATH": str(folder) + os.pathsep + os.environ["PATH"]}):
+            name = room.open_task("codex", "First question")
+            self.assertTrue(wait_for(lambda: room.pane_facts(name)["dead"]))
+            self.assertEqual(room.classify(name), "ended")
+            self.assertIn("test client has ended", room.tmux("capture-pane", "-p", "-S", "-", "-t", f"={name}:").stdout)
+
     def test_classify_reads_the_four_states(self):
         shell = room.open_room("shell", self.home)
         quick = room.open_room("quick", self.home)
@@ -131,6 +179,7 @@ class RoomTest(unittest.TestCase):
             with self.subTest(kind=kind, expected=expected):
                 self.assertEqual(room.classify_screen(screen, kind, facts), expected)
         self.assertEqual(room.classify_screen(codex, "shell", dict(facts, started="1", exit="0")), "ended")
+        self.assertEqual(room.classify_screen("", "codex", dict(facts, dead=True, exit="127")), "failed")
 
     def test_close_needs_closing_mark_or_force_and_archives_inbox(self):
         name = room.open_room("idle", self.home)

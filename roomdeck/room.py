@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """room: open, list, classify, attach and close RoomDeck tmux rooms."""
 
+import hashlib
+import tempfile
+import uuid
 import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 MAIN = "main"
@@ -25,6 +30,7 @@ CLIENTS = {
     "codex": ["codex"],
     "agy": ["agy"],
     "grok": ["grok"],
+    "gemini": ["gemini"],
     "shell": [],
 }
 SHELLS = {"bash", "zsh", "sh", "fish"}
@@ -33,20 +39,27 @@ STATES = {
     "input": "Input",
     "approval": "Approval",
     "ended": "Ended",
+    "failed": "Failed",
     "unknown": "Unknown",
     "standby": "Idle",
 }
 
 WRAPPER = """cd "$1" || exit
-shift
+mode="$2"
+export PATH="$3"
+shift 3
+if [ "$mode" = task ]; then
+    tmux set-option -p -t "$TMUX_PANE" remain-on-exit on || exit 1
+fi
 tmux set-option -p -t "$TMUX_PANE" @roomdeck_agent_exit ""
 tmux set-option -p -t "$TMUX_PANE" @roomdeck_agent_started "$(date +%s%N)"
 "$@"
 agent_rc=$?
 tmux set-option -p -t "$TMUX_PANE" @roomdeck_agent_exit "$agent_rc"
+if [ "$mode" = task ]; then exit "$agent_rc"; fi
 exec "${SHELL:-bash}" """.strip()
 
-FIELD_SEP = "|"
+FIELD_SEP = "\x1f"
 EXIT_INVALID, EXIT_REFUSED, EXIT_UNAVAILABLE, EXIT_TMUX = 2, 3, 4, 5
 
 NUMBERED_RE = re.compile(r"^\s*(?:[❯›>]\s*)?\d\.\s")
@@ -92,6 +105,16 @@ def clients():
     return table
 
 
+def client_path():
+    paths = [*os.get_exec_path(), str(Path.home() / ".local/bin"), str(Path.home() / ".npm-global/bin"),
+             "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"]
+    return os.pathsep.join(dict.fromkeys(paths))
+
+
+def available_clients():
+    return sorted(name for name, argv in clients().items() if not argv or shutil.which(argv[0], path=client_path()))
+
+
 def tmux(*args, input_text=None):
     sock = socket_path()
     env = dict(os.environ, LC_ALL="C.UTF-8")
@@ -124,24 +147,59 @@ def check_dir(path):
     return os.path.realpath(path)
 
 
+def session_identity(identity, pid, sid, created):
+    if re.fullmatch(r"[0-9a-f]{32}", identity):
+        return identity
+    return hashlib.sha256(f"{pid}:{sid}:{created}".encode()).hexdigest()[:32]
+
+
+@dataclass(frozen=True)
+class InputTarget:
+    session: str
+    pane: str
+    condition: str
+
+    def run(self, *args):
+        result = tmux("if-shell", "-F", "-t", self.pane, self.condition,
+                      shlex.join(args), "display-message -p room-changed")
+        if result.stdout.rstrip() == "room-changed" or "can't find pane" in result.stderr:
+            raise RoomError("The room changed before input arrived.", EXIT_UNAVAILABLE)
+        return result
+
+
+def input_target(name, identity):
+    check_session(name)
+    result = tmux("display-message", "-p", "-t", f"={name}:",
+                  "#{session_name} #{pid} #{session_id} #{session_created} #{pane_id} #{ROOMDECK_ID}")
+    fields = result.stdout.rstrip("\n").split(" ")
+    if len(fields) == 6:
+        current, pid, sid, created, pane, token = fields
+        if current == name and session_identity(token, pid, sid, created) == identity:
+            condition = ("#{==:#{ROOMDECK_ID}," + token + "}" if token == identity else
+                         "#{==:#{pid}/#{session_id}/#{session_created}," + f"{pid}/{sid}/{created}" + "}")
+            return InputTarget(sid, pane, condition)
+    raise RoomError("This room has changed. Reopen it from the task list.", EXIT_UNAVAILABLE)
+
+
 def sessions():
     result = tmux(
         "list-sessions",
         "-F",
         FIELD_SEP.join(
-            ["#{session_name}", "#{session_created}", "#{pane_current_path}", "#{@room_parent}", "#{@room_label}", "#{@room_summary}"]
+            ["#{session_name}", "#{ROOMDECK_ID}", "#{pid}", "#{session_id}", "#{session_created}", "#{pane_current_path}", "#{@room_parent}", "#{@room_label}", "#{@room_summary}"]
         ),
     )
     if result.returncode:
         return []
     rows = []
     for line in result.stdout.splitlines():
-        parts = line.split(FIELD_SEP, 5)
-        if len(parts) == 6:
-            name, created, cwd, parent, label, summary = parts
+        parts = line.split(FIELD_SEP, 8)
+        if len(parts) == 9:
+            name, identity, pid, sid, created, cwd, parent, label, summary = parts
             rows.append(
                 {
                     "name": name,
+                    "id": session_identity(identity, pid, sid, created),
                     "created": created,
                     "cwd": cwd,
                     "parent": parent,
@@ -175,12 +233,47 @@ def open_room(client, directory=None, name="", role=None):
     table = clients()
     if client not in table:
         raise RoomError(f"unknown client: {client!r}", EXIT_INVALID)
+    return _open_room(client, table[client], directory, name, role)
+
+
+DRAFT_CLIENTS = ("codex", "claude")
+
+
+def task_clients():
+    table = clients()
+    return [key for key in DRAFT_CLIENTS if table[key] == CLIENTS[key] and shutil.which(key, path=client_path())]
+
+
+def open_task(client, prompt=None, directory=None, *, identity=None):
+    table = clients()
+    if client not in table or client == "shell":
+        raise RoomError("Choose an installed AI.", EXIT_INVALID)
+    if prompt is not None:
+        if client not in task_clients():
+            raise RoomError("Open this AI terminal to enter a request.", EXIT_INVALID)
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000 or "\0" in prompt:
+            raise RoomError("Enter a request of 1 to 4000 characters.", EXIT_INVALID)
+    if directory:
+        directory = check_dir(directory)
+    else:
+        root = state_dir() / "work"
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory = tempfile.mkdtemp(dir=root, prefix="task-")
+    return _open_room(client, table[client], directory, "", None, keep_output=True, draft=prompt, identity=identity)
+
+
+def open_first_shell():
+    return _open_room("shell", [], None, "", "main")
+
+
+def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None):
     directory = check_dir(directory or str(Path.home()))
     label = clean_label(name)
     candidates = {"main": (MAIN,), "watch": (WATCH,)}.get(role, WORK)
+    identity = identity or uuid.uuid4().hex
     parent = caller_session()
-    argv = table[client]
-    command = ["--", "bash", "-c", WRAPPER, "_", directory, *argv] if argv else []
+    launch = ["bash", "-c", WRAPPER, "_", directory, "task" if keep_output else "terminal", client_path(), *argv]
+    command = ["--", shlex.join(launch) + " "] if argv else []
     for room in candidates:
         result = tmux(
             "new-session",
@@ -188,22 +281,35 @@ def open_room(client, directory=None, name="", role=None):
             "-s",
             room,
             "-c",
-            directory,
+            directory + "/." if directory.endswith(";") else directory,
             "-x",
             "220",
             "-y",
             "50",
             "-e",
             f"COCKPIT_KIND={client}",
+            "-e",
+            f"PATH={client_path()}",
+            "-e",
+            f"ROOMDECK_ID={identity}",
             *command,
         )
         if result.returncode == 0:
             tmux("set-option", "-t", f"={room}:", "@room_parent", parent)
-            tmux("set-option", "-t", f"={room}:", "@room_label", label)
+            try:
+                set_label(room, label or (f"依頼{room.removeprefix('room-')}" if keep_output else ""))
+                if draft is not None:
+                    result = tmux("load-buffer", "-b", "draft-" + identity, "-", input_text=draft)
+                    if result.returncode:
+                        raise RoomError("Cannot prepare request draft.", EXIT_TMUX)
+            except Exception:
+                target = input_target(room, identity)
+                target.run("kill-session", "-t", target.session)
+                raise
             return room
         if "duplicate session" not in result.stderr:
             raise RoomError(result.stderr.strip() or "tmux new-session failed", EXIT_TMUX)
-    raise RoomError(f"{candidates[0]} is already open" if role in ("main", "watch") else "no free room", EXIT_UNAVAILABLE)
+    raise RoomError(f"{candidates[0]} is already open" if role in ("main", "watch") else "No free room. Close a task from the task list.", EXIT_UNAVAILABLE)
 
 
 def pane_facts(session):
@@ -212,12 +318,13 @@ def pane_facts(session):
         "-p",
         "-t",
         f"={session}:",
-        FIELD_SEP.join(["#{pane_dead}", "#{pane_current_command}", "#{@roomdeck_agent_started}", "#{@roomdeck_agent_exit}"]),
+        FIELD_SEP.join(["#{pane_dead}", "#{pane_current_command}", "#{@roomdeck_agent_started}",
+                        "#{@roomdeck_agent_exit}", "#{pane_dead_status}"]),
     )
     if result.returncode:
         raise RoomError(result.stderr.strip() or f"room not found: {session}", EXIT_UNAVAILABLE)
-    dead, command, started, code = (result.stdout.rstrip("\n").split(FIELD_SEP) + [""] * 4)[:4]
-    return {"dead": dead == "1", "command": command, "started": started, "exit": code}
+    dead, command, started, code, dead_status = (result.stdout.rstrip("\n").split(FIELD_SEP) + [""] * 5)[:5]
+    return {"dead": dead == "1", "command": command, "started": started, "exit": code or (dead_status if dead == "1" else "")}
 
 
 def waiting_for_approval(screen):
@@ -289,7 +396,7 @@ def classify_client(screen, kind, command=""):
 
 def classify_screen(screen, kind, facts):
     if facts["dead"] or (facts["started"] and facts["exit"] != ""):
-        return "ended"
+        return "failed" if facts["exit"] not in ("", "0") else "ended"
     if waiting_for_approval(screen):
         return "approval"
     state = classify_client(screen, kind, facts["command"])
@@ -311,20 +418,26 @@ def classify(session):
     return classify_screen(screen.stdout, kind_of(session), facts)
 
 
-def close_room(room, force=False):
+def close_room(room, force=False, identity=None):
     check_room(room)
     if tmux("has-session", "-t", f"={room}").returncode:
         raise RoomError(f"room not found: {room}", EXIT_UNAVAILABLE)
     if not force and not tmux("show-options", "-v", "-t", f"={room}:", "@room_close_ok").stdout.strip():
         raise RoomError(f"{room} has no closing mark; use --force", EXIT_REFUSED)
+    if identity is None:
+        identity = next((r["id"] for r in sessions() if r["name"] == room), None)
+    target = input_target(room, identity)
     inbox = state_dir() / "inbox" / room
     if inbox.is_dir() and any(inbox.iterdir()):
         archive = state_dir() / "archive" / f"{room}-{time.strftime('%Y%m%dT%H%M%S')}"
         archive.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(inbox), str(archive))
-    result = tmux("kill-session", "-t", f"={room}")
+    result = target.run("kill-session", "-t", target.session)
     if result.returncode:
         raise RoomError(result.stderr.strip() or "kill-session failed", EXIT_TMUX)
+
+    if identity:
+        tmux("delete-buffer", "-b", "draft-" + identity)
 
 
 def mark_closed(room=None, clear=False):
@@ -339,7 +452,7 @@ def mark_closed(room=None, clear=False):
 
 
 def _set_room_option(room, option, value):
-    result = tmux("set-option", *(["-t", f"={room}:", option, value] if value else ["-u", "-t", f"={room}:", option]))
+    result = tmux("set-option", *(["-F", "-t", f"={room}:", option, value.replace("#", "##") + "#{?1,,}"] if value else ["-u", "-t", f"={room}:", option]))
     if result.returncode:
         raise RoomError(result.stderr.strip() or f"room not found: {room}", EXIT_UNAVAILABLE)
     return value
