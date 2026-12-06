@@ -730,6 +730,7 @@ class Pane {
     this.histPending = null;
     this.histSyncPending = null;
     this.histGen = 0;
+    this.touchPullPx = 0;
     this.frameSeq = 0;
     this.dockStart = 0;
     this.menu = null;
@@ -738,6 +739,7 @@ class Pane {
     this.size = '';
     this.lastFrameSize = '';
     this.resizeInFlight = false;
+    this.lastResizeAt = 0;
     this.reconcileTimer = null;
     this.lastReconcileAt = 0;
     this.lastReconcileKey = '';
@@ -914,13 +916,54 @@ class Pane {
       if (this.dock.childElementCount) this.placeCursor(this.lastCursor, this.lastShowCursor);
     });
     let touchY = null;
-    this.screen.addEventListener('touchstart', e => { touchY = e.touches[0].clientY; }, { passive: true });
-    this.screen.addEventListener('touchmove', e => {
-      if (touchY === null) return;
-      const y = e.touches[0].clientY;
-      if (this.alt) { this.onWheel({ deltaY: touchY - y, deltaMode: 0, preventDefault() {} }); touchY = y; return; }
-      if (y - touchY > 24 && this.screen.scrollTop <= 2) { touchY = null; this.loadHistory(-rowHeight(this.fontSize())); }
+    let touchStartScrollable = true;
+    let pullTriggered = false;
+    this.screen.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) {
+        touchY = null;
+        this.touchPullPx = 0;
+        pullTriggered = false;
+        return;
+      }
+      touchY = e.touches[0].clientY;
+      touchStartScrollable = this.screen.scrollHeight > this.screen.clientHeight + 2;
+      this.touchPullPx = 0;
+      pullTriggered = false;
     }, { passive: true });
+    this.screen.addEventListener('touchmove', e => {
+      if (touchY === null || e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      const dy = y - touchY;
+      touchY = y;
+      if (this.alt) { this.onWheel({ deltaY: -dy, deltaMode: 0, preventDefault() {} }); return; }
+      if (this.screen.scrollTop <= 2) {
+        if (dy > 0) {
+          this.touchPullPx = (this.touchPullPx || 0) + dy;
+          if (!pullTriggered && this.touchPullPx > 24 && !this.historyExhausted()) {
+            pullTriggered = true;
+            if (!this.histPending) {
+              this.loadHistory(-Math.max(this.touchPullPx, rowHeight(this.fontSize())));
+            }
+          } else if (pullTriggered && !this.histPending && this.histLines > 0 && !touchStartScrollable) {
+            // History loaded mid-gesture while Blink latched non-scrollable at touchstart; scroll manually.
+            const step = this.touchPullPx;
+            this.touchPullPx = 0;
+            this.screen.scrollTop = Math.max(0, this.screen.scrollTop - step);
+          }
+        } else if (dy < 0 && this.touchPullPx > 0) {
+          this.touchPullPx = Math.max(0, this.touchPullPx + dy);
+        }
+      } else if (!touchStartScrollable && pullTriggered && !this.histPending && dy !== 0) {
+        this.screen.scrollTop = Math.max(0, this.screen.scrollTop - dy);
+      }
+    }, { passive: true });
+    const endTouch = () => {
+      touchY = null;
+      if (!this.histPending && !this.histSyncPending) this.touchPullPx = 0;
+      pullTriggered = false;
+    };
+    this.screen.addEventListener('touchend', endTouch, { passive: true });
+    this.screen.addEventListener('touchcancel', endTouch, { passive: true });
   }
 
   bindInput() {
@@ -1096,6 +1139,7 @@ class Pane {
       this.fitTimer = null;
       if (!room || this.room !== room) return;
       this.resizeInFlight = true;
+      this.lastResizeAt = Date.now();
       post('api/resize', { room, cols: dim.cols, rows: dim.rows })
         .catch(err => {
           if (this.room === room) {
@@ -1104,7 +1148,10 @@ class Pane {
           }
         })
         .finally(() => {
-          if (this.room === room) this.resizeInFlight = false;
+          if (this.room === room) {
+            this.resizeInFlight = false;
+            this.lastResizeAt = Date.now();
+          }
         });
     }, 120);
   }
@@ -1129,6 +1176,7 @@ class Pane {
     this.reconcileTimer = null;
     this.lastFrameSize = '';
     this.resizeInFlight = false;
+    this.lastResizeAt = 0;
     this.lastReconcileAt = 0;
     this.lastReconcileKey = '';
     this.latestHistSize = -1;
@@ -1237,7 +1285,11 @@ class Pane {
     this.wheel = f.wheel;
     this.cols = f.cols;
     this.cwd.textContent = f.cwd;
+    const prevFrameSize = this.lastFrameSize;
     this.lastFrameSize = (f.cols > 0 && f.rows > 0) ? `${f.cols}x${f.rows}` : '';
+    if (prevFrameSize && this.lastFrameSize && prevFrameSize !== this.lastFrameSize) {
+      this.lastResizeAt = Date.now();
+    }
     const dim = (!this.fitTimer && !this.resizeInFlight) ? this.paneSize() : null;
     if (dim && this.lastFrameSize && this.lastFrameSize !== dim.key) {
       const now = Date.now();
@@ -1278,7 +1330,12 @@ class Pane {
     if (atBottom && !this.histPending && !this.histSyncPending && (this.histLines || this.histAllFrame >= 0) && changed) {
       this.clearHistory();
     } else if (!atBottom && hasHistSize && this.histAtSize >= 0 && f.histSize < this.histAtSize && !this.histPending && !this.histSyncPending) {
-      this.clearHistory();
+      if (this.isResizeSettling()) {
+        // Preserve scrolled history across resize/CSI 3J races and rebase the cursor.
+        this.histAtSize = f.histSize;
+      } else {
+        this.clearHistory();
+      }
     }
     this.render();
     this.lastCursor = f.cursor;
@@ -1565,6 +1622,13 @@ class Pane {
     }
   }
 
+  isResizeSettling() {
+    return Boolean(
+      this.fitTimer || this.resizeInFlight || this.reconcileTimer
+      || (this.lastResizeAt && Date.now() - this.lastResizeAt < 2000)
+    );
+  }
+
   historyExhausted() { return this.histAllFrame === this.frameSeq; }
 
   async loadHistory(deltaPx = 0) {
@@ -1602,7 +1666,10 @@ class Pane {
         linkifyContainer(this.hist, this.cols || 0);
         if (agy) this.applyNoiseFoldsTo(this.hist);
         this.histAllFrame = (data.lines.length < want || want >= HISTORY_MAX) ? seq : -1;
-        if (data.lines.length) this.screen.scrollTop = Math.max(0, this.screen.scrollHeight - fromBottom + deltaPx);
+        const pullPx = this.touchPullPx || 0;
+        this.touchPullPx = 0;
+        const effectiveDelta = pullPx > 0 ? -Math.max(pullPx, Math.abs(deltaPx), rowHeight(this.fontSize())) : deltaPx;
+        if (data.lines.length) this.screen.scrollTop = Math.max(0, this.screen.scrollHeight - fromBottom + effectiveDelta);
       } catch (err) {
         this.fail(err.message);
       } finally {
@@ -1641,7 +1708,11 @@ class Pane {
           }
           const srvSize = typeof data.histSize === 'number' ? data.histSize : -1;
           if (srvSize < 0 || srvSize < this.histAtSize) {
-            this.clearHistory();
+            if (srvSize >= 0 && this.isResizeSettling()) {
+              this.histAtSize = srvSize;
+            } else {
+              this.clearHistory();
+            }
             break;
           }
           if (srvSize > this.latestHistSize) this.latestHistSize = srvSize;
@@ -1717,6 +1788,7 @@ class Pane {
     this.histAllFrame = -1;
     this.histPending = null;
     this.histSyncPending = null;
+    this.touchPullPx = 0;
     this.histGen += 1;
   }
 
