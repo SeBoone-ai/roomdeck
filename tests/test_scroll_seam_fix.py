@@ -172,7 +172,14 @@ function makeNode(tag = 'div', cls = '') {{
         if (idx >= 0) this.parentNode.children.splice(idx, 1);
       }}
     }},
-    addEventListener() {{}},
+    _listeners: {{}},
+    addEventListener(type, fn) {{
+      if (!this._listeners[type]) this._listeners[type] = [];
+      this._listeners[type].push(fn);
+    }},
+    dispatchEvent(ev) {{
+      for (const fn of (this._listeners[ev.type] || [])) fn(ev);
+    }},
     getBoundingClientRect() {{ return {{ width: 100, height: 20, top: 0, left: 0, right: 100 }}; }},
     querySelectorAll() {{ return []; }},
     querySelector() {{ return null; }},
@@ -200,7 +207,10 @@ function makeNode(tag = 'div', cls = '') {{
       return 200;
     }},
     get scrollTop() {{ return this._scrollTop; }},
-    set scrollTop(v) {{ this._scrollTop = Math.max(0, v); }},
+    set scrollTop(v) {{
+      const maxTop = Math.max(0, this.scrollHeight - this.clientHeight);
+      this._scrollTop = Math.max(0, Math.min(v, maxTop));
+    }},
     scrollBy(dx, dy) {{ this.scrollTop = this._scrollTop + dy; }},
   }};
   return node;
@@ -257,7 +267,14 @@ const ctx = vm.createContext({{
     getElementById: () => makeNode('div'),
     querySelectorAll: () => [],
     fonts: {{ ready: Promise.resolve() }},
-    addEventListener() {{}},
+    _listeners: {{}},
+    addEventListener(type, fn) {{
+      if (!this._listeners[type]) this._listeners[type] = [];
+      this._listeners[type].push(fn);
+    }},
+    dispatchEvent(ev) {{
+      for (const fn of (this._listeners[ev.type] || [])) fn(ev);
+    }},
   }},
   window: null,
   addEventListener() {{}},
@@ -531,6 +548,122 @@ pane.frame({
 await new Promise(r => setTimeout(r, 30));
 const contNode = pane.hist.children[5];
 assert.ok(contNode.children.some(c => c.style?.color === 'var(--c2)'), 'wrapped ANSI continuation must keep green color');
+"""))
+
+    def test_swipe1_touch_drag_accumulates_delta_across_async_history_load(self):
+        run_node(self._node_harness("""
+const pane = new Pane(deck);
+pane.room = 'room-1';
+pane.cols = 45;
+pane.isAgy = () => true;
+const dim = pane.paneSize();
+
+const liveLines = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, `live_${i}`]));
+const histLines = Array.from({ length: 40 }, (_, i) => `hist_${i}`);
+setServerHistory(histLines, 40);
+pane.frame({
+  full: true, lines: liveLines, total: 10, alt: false, wheel: false,
+  cols: dim.cols, rows: dim.rows, histSize: 40, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+assert.equal(pane.screen.scrollHeight, pane.screen.clientHeight, 'Swipe 1 starts with zero overflow');
+
+let releaseFetch = null;
+setOnHistoryFetch(() => new Promise(r => { releaseFetch = r; }));
+
+pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 100 }] });
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 130 }] });
+assert.ok(releaseFetch, 'dragging > 24px must trigger loadHistory');
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 200 }] });
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 300 }] });
+pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
+
+releaseFetch();
+await new Promise(r => setTimeout(r, 20));
+
+assert.equal(pane.hist.children.length, 40, 'history must be populated');
+const expectedScrollTop = pane.screen.scrollHeight - pane.screen.clientHeight - 200;
+assert.equal(pane.screen.scrollTop, expectedScrollTop, `Swipe 1 must scroll by full 200px drag, got scrollTop=${pane.screen.scrollTop} expected=${expectedScrollTop}`);
+
+pane.clearHistory();
+pane.screen.scrollTop = 0;
+let releaseFetch2 = null;
+setOnHistoryFetch(() => new Promise(r => { releaseFetch2 = r; }));
+pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 100 }] });
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 130 }] });
+releaseFetch2();
+await new Promise(r => setTimeout(r, 20));
+const afterLoadTop = pane.screen.scrollTop;
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 210 }] });
+pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
+assert.equal(pane.screen.scrollTop, afterLoadTop - 80, 'continued drag after loadHistory resolves must keep scrolling');
+
+const wheelDeltas = [];
+pane.alt = true;
+pane.onWheel = e => wheelDeltas.push(e.deltaY);
+pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 200 }] });
+pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 170 }] });
+pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
+assert.deepEqual(wheelDeltas, [30], 'alt=1 touchmove must still send deltaY to onWheel');
+"""))
+
+    def test_resize_hist_drop_does_not_wipe_scrolled_history(self):
+        run_node(self._node_harness("""
+const pane = new Pane(deck);
+pane.room = 'room-1';
+pane.cols = 80;
+pane.isAgy = () => true;
+const dim = pane.paneSize();
+
+const hist0 = Array.from({ length: 30 }, (_, i) => `H_${i}`);
+const live0 = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, `L_${i}`]));
+setServerHistory(hist0, 30);
+pane.frame({
+  full: true, lines: live0, total: 10, alt: false, wheel: false,
+  cols: dim.cols, rows: dim.rows, histSize: 30, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+pane.screen.scrollTop = 0;
+await pane.loadHistory();
+pane.screen.scrollTop = 240;
+assert.equal(pane.hist.children.length, 30);
+assert.equal(pane.histAtSize, 30);
+
+pane.resizeInFlight = true;
+pane.frame({
+  full: true, lines: live0, total: 10, alt: false, wheel: false,
+  cols: dim.cols, rows: dim.rows, histSize: 0, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+assert.equal(pane.hist.children.length, 30, 'resizeInFlight + histSize drop must not wipe .hist');
+assert.equal(pane.screen.scrollTop, 240, 'scrollTop must stay preserved');
+
+setServerHistory([], 0);
+pane.screen.scrollTop = 0;
+pane.screen.dispatchEvent({ type: 'scroll' });
+await new Promise(r => setTimeout(r, 20));
+assert.equal(pane.hist.children.length, 30, 'scrolling to top after CSI 3J rebase must preserve rescued .hist');
+assert.equal(pane.historyExhausted(), true, 'pane should mark history exhausted for current frameSeq');
+setServerHistory(hist0, 30);
+pane.screen.scrollTop = 240;
+
+pane.resizeInFlight = false;
+pane.histAtSize = 30;
+pane.frame({
+  full: false, lines: { 0: 'L_0_resized' }, total: 10, alt: false, wheel: false,
+  cols: Math.max(20, dim.cols - 10), rows: dim.rows + 2, histSize: 28, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+assert.equal(pane.hist.children.length, 30, 'post-resize histSize shrink must not wipe .hist');
+assert.equal(pane.screen.scrollTop, 240, 'scrollTop must stay preserved after resize');
+assert.equal(pane.histAtSize, 28, 'histAtSize must rebase to new post-resize histSize');
+
+pane.frame({
+  full: false, lines: { 0: 'L_settled' }, total: 10, alt: false, wheel: false,
+  cols: dim.cols, rows: dim.rows, histSize: 28, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+pane.lastResizeAt = 0;
+pane.frame({
+  full: false, lines: { 0: 'L_cleared' }, total: 10, alt: false, wheel: false,
+  cols: dim.cols, rows: dim.rows, histSize: 0, cwd: '/', cursor: [0, 0], showCursor: true,
+});
+assert.equal(pane.hist.children.length, 0, 'non-resize histSize drop should still clear .hist');
 """))
 
 
