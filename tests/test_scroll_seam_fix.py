@@ -635,6 +635,15 @@ pane.frame({
 assert.equal(pane.hist.children.length, 30, 'resizeInFlight + histSize drop must not wipe .hist');
 assert.equal(pane.screen.scrollTop, 240, 'scrollTop must stay preserved');
 
+setServerHistory([], 0);
+pane.screen.scrollTop = 0;
+pane.screen.dispatchEvent({ type: 'scroll' });
+await new Promise(r => setTimeout(r, 20));
+assert.equal(pane.hist.children.length, 30, 'scrolling to top after CSI 3J rebase must preserve rescued .hist');
+assert.equal(pane.historyExhausted(), true, 'pane should mark history exhausted for current frameSeq');
+setServerHistory(hist0, 30);
+pane.screen.scrollTop = 240;
+
 pane.resizeInFlight = false;
 pane.histAtSize = 30;
 pane.frame({

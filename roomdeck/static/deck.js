@@ -730,6 +730,7 @@ class Pane {
     this.histPending = null;
     this.histSyncPending = null;
     this.histGen = 0;
+    this.histRebased = false;
     this.touchPullPx = 0;
     this.frameSeq = 0;
     this.dockStart = 0;
@@ -1333,6 +1334,7 @@ class Pane {
       if (this.isResizeSettling()) {
         // Preserve scrolled history across resize/CSI 3J races and rebase the cursor.
         this.histAtSize = f.histSize;
+        this.histRebased = true;
       } else {
         this.clearHistory();
       }
@@ -1640,6 +1642,12 @@ class Pane {
       return;
     }
     if (this.historyExhausted()) return;
+    if (this.histRebased && this.histLines > 0 && this.latestHistSize >= 0
+        && this.latestHistSize < this.histLines && this.histAtSize === this.latestHistSize) {
+      this.touchPullPx = 0;
+      this.histAllFrame = this.frameSeq;
+      return;
+    }
     const room = this.room;
     const gen = this.histGen;
     const seq = this.frameSeq;
@@ -1650,6 +1658,13 @@ class Pane {
         const res = await fetch(`api/history?room=${encodeURIComponent(room)}&lines=${want}`);
         const data = await res.json();
         if (!res.ok || room !== this.room || gen !== this.histGen) return;
+        if (this.histRebased && this.histLines > 0 && data.lines.length < this.histLines) {
+          this.histAtSize = typeof data.histSize === 'number' ? data.histSize : -1;
+          this.touchPullPx = 0;
+          this.histAllFrame = seq;
+          return;
+        }
+        this.histRebased = false;
         const fromBottom = this.screen.scrollHeight - this.screen.scrollTop;
         this.hist.textContent = '';
         const agy = this.isAgy();
@@ -1710,6 +1725,7 @@ class Pane {
           if (srvSize < 0 || srvSize < this.histAtSize) {
             if (srvSize >= 0 && this.isResizeSettling()) {
               this.histAtSize = srvSize;
+              this.histRebased = true;
             } else {
               this.clearHistory();
             }
@@ -1788,6 +1804,7 @@ class Pane {
     this.histAllFrame = -1;
     this.histPending = null;
     this.histSyncPending = null;
+    this.histRebased = false;
     this.touchPullPx = 0;
     this.histGen += 1;
   }
