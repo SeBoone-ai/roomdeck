@@ -39,8 +39,13 @@ const EMBED_ROOM = queryParams.get('room') || '';
 const FS_MIN = 10;
 const FS_MAX = 40;
 const clampFs = px => Math.max(FS_MIN, Math.min(FS_MAX, Math.round(px)));
+const SIDE_FS_MIN = 10;
+const SIDE_FS_MAX = 22;
+const clampSideFs = px => Math.max(SIDE_FS_MIN, Math.min(SIDE_FS_MAX, Math.round(px)));
 const narrowQuery = matchMedia(`(max-width: ${NARROW - 1}px)`);
 const isMobile = () => FORCE_MOBILE || narrowQuery.matches;
+const defaultSideFs = () => (isMobile() ? 14 : 12);
+const sideFontKey = () => (isMobile() ? 'side-font:m' : 'side-font');
 const baseFs = () => clampFs(isMobile() ? store.get('fsBaseMobile', 15) : store.get('fsBase', 16));
 const metricsCtx = (() => { try { return new OffscreenCanvas(1, 1).getContext('2d'); } catch { return null; } })();
 
@@ -2482,7 +2487,34 @@ const deck = {
     }
   },
 
+  sideFontSize() {
+    const v = store.get(sideFontKey(), null);
+    return v === null || !Number.isFinite(Number(v)) ? defaultSideFs() : clampSideFs(Number(v));
+  },
+
+  applySideFont() {
+    const px = this.sideFontSize();
+    const scale = px / defaultSideFs();
+    const side = document.getElementById('side');
+    if (side) {
+      side.style.setProperty('--side-fs', `${px}px`);
+      side.style.setProperty('--side-scale', String(scale));
+    }
+    const val = document.getElementById('side-fs-val');
+    if (val) val.textContent = String(px);
+  },
+
+  setSideFont(px) {
+    store.set(sideFontKey(), clampSideFs(px));
+    this.applySideFont();
+  },
+
   bindView() {
+    this.applySideFont();
+    const sideDown = document.getElementById('side-fs-down');
+    const sideUp = document.getElementById('side-fs-up');
+    if (sideDown) sideDown.onclick = () => this.setSideFont(this.sideFontSize() - 1);
+    if (sideUp) sideUp.onclick = () => this.setSideFont(this.sideFontSize() + 1);
     const show = () => { document.getElementById('fs-base').textContent = baseFs(); };
     const step = d => {
       store.set('fsBase', clampFs(baseFs() + d));
@@ -2497,6 +2529,7 @@ const deck = {
     narrowQuery.addEventListener('change', () => {
       document.documentElement.classList.toggle('mobile-mode', isMobile());
       show();
+      this.applySideFont();
       for (const p of this.panes) { if (p.room) p.applyFont(); }
     });
     const soundBtn = document.getElementById('sound-toggle');
@@ -2522,6 +2555,7 @@ const deck = {
       applyTheme(pick.value);
     };
     addEventListener('storage', ev => {
+      if (ev.key === sideFontKey()) { this.applySideFont(); return; }
       if (ev.key !== 'theme') return;
       pick.value = currentTheme();
     });
