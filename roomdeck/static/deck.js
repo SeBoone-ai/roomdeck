@@ -339,14 +339,15 @@ function renderLine(line, segs, agyUser = false) {
   linkify(line);
 }
 
-function renderParsedLines(rawLines, { agy = false, agyLimit = rawLines.length, keys = null, getLine }) {
+function renderParsedLines(rawLines, { agy = false, agyLimit = rawLines.length, keys = null, startIndex = 0, getLine }) {
   let inAgyUser = false;
   let dirty = false;
   const st = { ...BASE };
   rawLines.forEach((raw, i) => {
-    const startSt = keys ? JSON.stringify(st) : '';
+    const startSt = keys && i >= startIndex ? JSON.stringify(st) : '';
     const segs = parseLine(raw ?? '', st);
     inAgyUser = agy && i < agyLimit && isAgyUserSegs(segs, inAgyUser);
+    if (i < startIndex) return;
     if (keys) {
       const key = startSt + '\u0000' + (inAgyUser ? '1' : '0') + '\u0000' + raw;
       if (keys[i] === key) return;
@@ -723,8 +724,11 @@ class Pane {
     this.raw = [];
     this.keys = [];
     this.histLines = 0;
+    this.histAtSize = -1;
+    this.latestHistSize = -1;
     this.histAllFrame = -1;
     this.histPending = null;
+    this.histSyncPending = null;
     this.histGen = 0;
     this.frameSeq = 0;
     this.dockStart = 0;
@@ -732,6 +736,11 @@ class Pane {
     this.lastCursor = [0, 0];
     this.lastShowCursor = false;
     this.size = '';
+    this.lastFrameSize = '';
+    this.resizeInFlight = false;
+    this.reconcileTimer = null;
+    this.lastReconcileAt = 0;
+    this.lastReconcileKey = '';
     this.node = el('div', 'pane');
     this.tab = el('div', 'tab');
     this.menuBtn = el('button', 'menu', '☰');
@@ -744,6 +753,9 @@ class Pane {
       b.onclick = () => this.deck.split(this, dir);
       return b;
     });
+    this.redrawBtn = el('button', 'redraw-btn', '↻');
+    this.redrawBtn.title = 'Redraw';
+    this.redrawBtn.setAttribute('aria-label', 'Redraw');
     this.smaller = el('button', 'size-btn', '−');
     this.bigger = el('button', 'size-btn', '＋');
     this.fsVal = el('span', 'fs-val', String(baseFs()));
@@ -751,7 +763,7 @@ class Pane {
     this.fsGroup.append(this.smaller, this.fsVal, this.bigger);
     this.hideBtn = el('button', 'hide-btn', '✕');
     this.closeBtn = el('button', 'close-btn', 'Close');
-    this.tab.append(this.menuBtn, this.stateDot, this.select, this.cwd, this.err, ...this.arrows, this.fsGroup, this.hideBtn, this.closeBtn);
+    this.tab.append(this.menuBtn, this.stateDot, this.select, this.cwd, this.err, ...this.arrows, this.redrawBtn, this.fsGroup, this.hideBtn, this.closeBtn);
     this.screen = el('div', 'screen');
     this.hist = el('div', 'hist');
     this.live = el('div', 'live');
@@ -831,6 +843,7 @@ class Pane {
       if (this.select.value === MENU_OPTION) { this.deck.openMenu(this); return; }
       this.deck.openRoom(this.select.value, this);
     };
+    if (this.redrawBtn) this.redrawBtn.onclick = () => this.redraw();
     this.smaller.onclick = () => this.setFont(this.fontSize() - 1);
     this.bigger.onclick = () => this.setFont(this.fontSize() + 1);
     this.hideBtn.onclick = () => this.deck.removePane(this);
@@ -1050,27 +1063,75 @@ class Pane {
     this.fit();
   }
 
+  paneSize() {
+    if (!this.room) return null;
+    const cw = this.measure.getBoundingClientRect().width / 10;
+    const ch = rowHeight(this.fontSize());
+    if (!cw) return null;
+    const cols = Math.floor(this.screen.clientWidth / cw);
+    const rows = Math.floor(this.screen.clientHeight / ch);
+    if (cols < 20 || rows < 5) return null;
+    return { cols, rows, key: `${cols}x${rows}` };
+  }
+
+  // Another viewer (phone, second tab) may have resized the room's window since this pane last fitted it.
   refit() {
+    const dim = this.paneSize();
+    if (!dim) return;
+    if (this.lastFrameSize === dim.key) {
+      this.size = dim.key;
+      return;
+    }
     this.size = '';
     this.fit();
   }
 
   fit() {
-    if (!this.room) return;
-    const cw = this.measure.getBoundingClientRect().width / 10;
-    const ch = rowHeight(this.fontSize());
-    if (!cw) return;
-    const cols = Math.floor(this.screen.clientWidth / cw);
-    const rows = Math.floor(this.screen.clientHeight / ch);
-    const size = `${cols}x${rows}`;
-    if (size === this.size || cols < 20 || rows < 5) return;
-    this.size = size;
+    const dim = this.paneSize();
+    if (!dim || dim.key === this.size) return;
+    this.size = dim.key;
     clearTimeout(this.fitTimer);
-    this.fitTimer = setTimeout(() => this.room && post('api/resize', { room: this.room, cols, rows }).catch(err => this.fail(err.message)), 120);
+    const room = this.room;
+    this.fitTimer = setTimeout(() => {
+      this.fitTimer = null;
+      if (!room || this.room !== room) return;
+      this.resizeInFlight = true;
+      post('api/resize', { room, cols: dim.cols, rows: dim.rows })
+        .catch(err => {
+          if (this.room === room) {
+            this.size = '';
+            this.fail(err.message);
+          }
+        })
+        .finally(() => {
+          if (this.room === room) this.resizeInFlight = false;
+        });
+    }, 120);
+  }
+
+  redraw() {
+    const dim = this.paneSize();
+    if (!dim) return;
+    this.size = dim.key;
+    clearTimeout(this.fitTimer);
+    this.fitTimer = null;
+    const room = this.room;
+    post('api/redraw', { room, cols: dim.cols, rows: dim.rows })
+      .catch(err => { if (this.room === room) this.fail(err.message); });
+    this.focus();
   }
 
   show(room, claim = true) {
     cancelInput(this);
+    clearTimeout(this.fitTimer);
+    this.fitTimer = null;
+    clearTimeout(this.reconcileTimer);
+    this.reconcileTimer = null;
+    this.lastFrameSize = '';
+    this.resizeInFlight = false;
+    this.lastReconcileAt = 0;
+    this.lastReconcileKey = '';
+    this.latestHistSize = -1;
     this.wantedMenu = false;
     this.dropMenu();
     if (room && claim) this.deck.claims.add(room);
@@ -1176,15 +1237,63 @@ class Pane {
     this.wheel = f.wheel;
     this.cols = f.cols;
     this.cwd.textContent = f.cwd;
+    this.lastFrameSize = (f.cols > 0 && f.rows > 0) ? `${f.cols}x${f.rows}` : '';
+    const dim = (!this.fitTimer && !this.resizeInFlight) ? this.paneSize() : null;
+    if (dim && this.lastFrameSize && this.lastFrameSize !== dim.key) {
+      const now = Date.now();
+      const cooledDown = this.lastReconcileKey !== dim.key || (now - this.lastReconcileAt >= 2000);
+      if (cooledDown) {
+        if (f.full) {
+          clearTimeout(this.reconcileTimer);
+          this.reconcileTimer = null;
+          this.lastReconcileKey = dim.key;
+          this.lastReconcileAt = now;
+          this.refit();
+        } else {
+          // Defer resize reconciliation during incremental streaming output to avoid mid-stream SIGWINCH line drops.
+          clearTimeout(this.reconcileTimer);
+          const room = this.room;
+          this.reconcileTimer = setTimeout(() => {
+            this.reconcileTimer = null;
+            if (!room || this.room !== room) return;
+            const cur = (!this.fitTimer && !this.resizeInFlight) ? this.paneSize() : null;
+            if (cur && this.lastFrameSize && this.lastFrameSize !== cur.key) {
+              this.lastReconcileKey = cur.key;
+              this.lastReconcileAt = Date.now();
+              this.refit();
+            }
+          }, 500);
+        }
+      }
+    } else if (this.reconcileTimer && dim && this.lastFrameSize === dim.key) {
+      clearTimeout(this.reconcileTimer);
+      this.reconcileTimer = null;
+    }
     const changed = Object.keys(f.lines).length > 0;
     if (changed) this.frameSeq += 1;
+    const prevHistSize = this.latestHistSize;
+    const hasHistSize = typeof f.histSize === 'number' && f.histSize >= 0;
+    if (hasHistSize) this.latestHistSize = f.histSize;
     const atBottom = this.screen.scrollHeight - this.screen.scrollTop - this.screen.clientHeight < 4;
-    if (atBottom && !this.histPending && (this.histLines || this.histAllFrame >= 0) && changed) this.clearHistory();
+    if (atBottom && !this.histPending && !this.histSyncPending && (this.histLines || this.histAllFrame >= 0) && changed) {
+      this.clearHistory();
+    } else if (!atBottom && hasHistSize && this.histAtSize >= 0 && f.histSize < this.histAtSize && !this.histPending && !this.histSyncPending) {
+      this.clearHistory();
+    }
     this.render();
     this.lastCursor = f.cursor;
     this.lastShowCursor = f.showCursor;
     this.placeCursor(f.cursor, f.showCursor);
-    if (atBottom) this.screen.scrollTop = this.screen.scrollHeight;
+    if (atBottom) {
+      this.screen.scrollTop = this.screen.scrollHeight;
+    } else if (hasHistSize) {
+      if (this.histAtSize < 0 && prevHistSize >= 0 && f.histSize > prevHistSize) {
+        this.histAtSize = prevHistSize;
+      }
+      if (this.histAtSize >= 0 && f.histSize > this.histAtSize) {
+        this.syncHistory();
+      }
+    }
   }
 
   findDockStart() {
@@ -1460,6 +1569,7 @@ class Pane {
 
   async loadHistory(deltaPx = 0) {
     if (!this.room) return;
+    if (this.histSyncPending) await this.histSyncPending;
     if (this.histPending) {
       await this.histPending;
       if (deltaPx < 0) this.screen.scrollBy(0, deltaPx);
@@ -1488,6 +1598,7 @@ class Pane {
           },
         });
         this.histLines = data.lines.length;
+        this.histAtSize = typeof data.histSize === 'number' ? data.histSize : -1;
         linkifyContainer(this.hist, this.cols || 0);
         if (agy) this.applyNoiseFoldsTo(this.hist);
         this.histAllFrame = (data.lines.length < want || want >= HISTORY_MAX) ? seq : -1;
@@ -1502,11 +1613,110 @@ class Pane {
     await task;
   }
 
+  async syncHistory() {
+    if (!this.room || this.histSyncPending) return;
+    const room = this.room;
+    const gen = this.histGen;
+    let shouldContinue = false;
+    const task = (async () => {
+      try {
+        if (this.histPending) await this.histPending;
+        if (room !== this.room || gen !== this.histGen) return;
+        for (let iter = 0; iter < 4; iter++) {
+          if (this.histAtSize < 0 || this.latestHistSize <= this.histAtSize) break;
+          const atBottom = this.screen.scrollHeight - this.screen.scrollTop - this.screen.clientHeight < 4;
+          if (atBottom) {
+            this.clearHistory();
+            break;
+          }
+          const deltaNeeded = this.latestHistSize - this.histAtSize;
+          const want = Math.min(HISTORY_MAX, deltaNeeded + 32);
+          const res = await fetch(`api/history?room=${encodeURIComponent(room)}&lines=${want}`);
+          const data = await res.json();
+          if (!res.ok || room !== this.room || gen !== this.histGen) break;
+          const atBottomAfter = this.screen.scrollHeight - this.screen.scrollTop - this.screen.clientHeight < 4;
+          if (atBottomAfter) {
+            this.clearHistory();
+            break;
+          }
+          const srvSize = typeof data.histSize === 'number' ? data.histSize : -1;
+          if (srvSize < 0 || srvSize < this.histAtSize) {
+            this.clearHistory();
+            break;
+          }
+          if (srvSize > this.latestHistSize) this.latestHistSize = srvSize;
+          const delta = srvSize - this.histAtSize;
+          if (delta <= 0) break;
+          const agy = this.isAgy();
+          if (delta <= data.lines.length) {
+            renderParsedLines(data.lines, {
+              agy,
+              startIndex: data.lines.length - delta,
+              getLine: () => {
+                const line = el('div', 'ln');
+                this.hist.appendChild(line);
+                return line;
+              },
+            });
+            this.histLines += delta;
+            this.histAtSize = srvSize;
+            if (this.hist.children.length > HISTORY_MAX) {
+              const beforeH = this.screen.scrollHeight;
+              const excess = this.hist.children.length - HISTORY_MAX;
+              for (let k = 0; k < excess; k++) this.hist.firstChild?.remove();
+              this.histLines = this.hist.children.length;
+              const removedH = Math.max(0, beforeH - this.screen.scrollHeight);
+              if (removedH > 0) this.screen.scrollTop = Math.max(0, this.screen.scrollTop - removedH);
+            }
+            linkifyContainer(this.hist, this.cols || 0);
+            if (agy) this.applyNoiseFoldsTo(this.hist);
+            if (this.histAllFrame >= 0 && this.histLines < HISTORY_MAX) this.histAllFrame = this.frameSeq;
+            shouldContinue = true;
+          } else if (want >= HISTORY_MAX) {
+            const fromBottom = this.screen.scrollHeight - this.screen.scrollTop;
+            this.hist.textContent = '';
+            renderParsedLines(data.lines, {
+              agy,
+              getLine: () => {
+                const line = el('div', 'ln');
+                this.hist.appendChild(line);
+                return line;
+              },
+            });
+            this.histLines = data.lines.length;
+            this.histAtSize = srvSize;
+            linkifyContainer(this.hist, this.cols || 0);
+            if (agy) this.applyNoiseFoldsTo(this.hist);
+            if (data.lines.length) this.screen.scrollTop = Math.max(0, this.screen.scrollHeight - fromBottom);
+            shouldContinue = true;
+            break;
+          } else {
+            // Burst exceeded want (< HISTORY_MAX); widen want on the next iteration using updated latestHistSize.
+            shouldContinue = true;
+          }
+        }
+      } catch (err) {
+        shouldContinue = false;
+        this.fail(err.message);
+      } finally {
+        if (this.histSyncPending === task) this.histSyncPending = null;
+        if (shouldContinue && room === this.room && gen === this.histGen
+            && this.histAtSize >= 0 && this.latestHistSize > this.histAtSize) {
+          this.syncHistory();
+        }
+      }
+    })();
+    this.histSyncPending = task;
+    await task;
+  }
+
   clearHistory() {
     this.hist.textContent = '';
     this.histLines = 0;
+    this.histAtSize = -1;
     this.histAllFrame = -1;
     this.histPending = null;
+    this.histSyncPending = null;
     this.histGen += 1;
   }
 
@@ -1717,8 +1927,12 @@ const deck = {
     }
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this.disconnect();
-      else this.resubscribe();
+      else {
+        this.resubscribe();
+        this.refitAll();
+      }
     });
+    document.fonts?.ready?.then(() => this.refitAll());
     this.refresh().then(() => {
       const preference = store.get('landing', null);
       if (this.guided && !location.search && (preference === 'tasks' ||
@@ -1742,7 +1956,7 @@ const deck = {
       if (this.panes.length === 1 && !this.panes[0].isMenuPane && !this.panes[0].room && names.has('main')) this.panes[0].show('main', false);
     });
     window.addEventListener('focus', () => {
-      if (this.active) this.active.refit();
+      this.refitAll();
     });
     setInterval(() => this.refresh(), 3000);
     this.poll('api/usage', renderUsage, 60000, () => { document.getElementById('usage').textContent = ''; });
@@ -1892,6 +2106,10 @@ const deck = {
     pane.refit();
   },
 
+  refitAll() {
+    for (const p of this.panes) p.refit();
+  },
+
   changed() {
     if (!FORCE_EMBED) store.set(`win:${slot}`, { tree: this.serialize(this.root) });
     this.renderRooms();
@@ -1914,6 +2132,7 @@ const deck = {
     this.claims.clear();
     const source = new EventSource(`api/stream?rooms=${encodeURIComponent(rooms)}&win=${winId}&claim=${encodeURIComponent(claim)}`);
     const paneOf = room => this.panes.find(p => p.room === room);
+    source.onopen = () => this.refitAll();
     source.addEventListener('moved', e => {
       const p = paneOf(JSON.parse(e.data).room);
       if (p) this.removePane(p);
