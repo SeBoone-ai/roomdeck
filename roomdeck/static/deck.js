@@ -815,7 +815,7 @@ class Pane {
     this.navBackBtn.title = 'Choices';
     this.navBackBtn.setAttribute('aria-label', 'Choices');
     this.navKeys.append(this.navBackBtn);
-    this.answers.append(this.choices, this.navToggleBtn, el('span', 'grow'), this.cmdBar, this.navKeys);
+    this.answers.append(this.choices, el('span', 'grow'), this.cmdBar, this.navToggleBtn, this.navKeys);
     this.answers.hidden = true;
     this.screen.append(this.hist, this.live, this.dock, this.cursor, this.ime, this.measure);
     this.node.append(this.tab, this.screen, this.answers, this.chooser, this.menuSlot, this.toastEl);
