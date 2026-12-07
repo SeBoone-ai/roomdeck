@@ -19,7 +19,7 @@ def run_node(script: str) -> None:
 class MobileArrowsAndMenuTests(unittest.TestCase):
     def test_index_cache_bust_and_sound_toggle(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("static/deck.css?v=3", html)
+        self.assertIn("static/deck.css?v=4", html)
         self.assertIn("static/deck.js?v=3", html)
         self.assertIn('id="sound-toggle"', html)
 
