@@ -20,7 +20,7 @@ class MobileArrowsAndMenuTests(unittest.TestCase):
     def test_index_cache_bust_and_sound_toggle(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         self.assertIn("static/deck.css?v=4", html)
-        self.assertIn("static/deck.js?v=3", html)
+        self.assertIn("static/deck.js?v=4", html)
         self.assertIn('id="sound-toggle"', html)
 
     def test_nav_mode_toggle_and_api_keys_dispatch(self):
@@ -359,4 +359,98 @@ assert.equal(storage.get('sound'), 'false');
 soundBtn.onclick();
 assert.equal(soundBtn.textContent, '🔔');
 assert.equal(chimes, 3);
+""")
+
+    def test_nav_toggle_is_placed_at_far_right_of_answers_toolbar(self):
+        themes_js = str(STATIC_DIR / "themes.js")
+        deck_js = str(STATIC_DIR / "deck.js")
+        run_node(f"""
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+function makeNode(tag = 'div', cls = '') {{
+  const classes = new Set(cls ? cls.split(/\\s+/).filter(Boolean) : []);
+  const children = [];
+  const attrs = {{}};
+  let text = '';
+  return {{
+    tagName: tag.toUpperCase(),
+    children,
+    hidden: false,
+    title: '',
+    style: {{ setProperty() {{}}, removeProperty() {{}} }},
+    dataset: {{}},
+    classList: {{
+      add(c) {{ classes.add(c); }},
+      remove(c) {{ classes.delete(c); }},
+      toggle(c, force) {{
+        if (force === undefined) {{
+          if (classes.has(c)) {{ classes.delete(c); return false; }}
+          classes.add(c); return true;
+        }}
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      }},
+      contains(c) {{ return classes.has(c); }},
+    }},
+    get className() {{ return [...classes].join(' '); }},
+    set className(v) {{ classes.clear(); for (const c of String(v).split(/\\s+/).filter(Boolean)) classes.add(c); }},
+    setAttribute(k, v) {{ attrs[k] = String(v); }},
+    getAttribute(k) {{ return attrs[k] ?? null; }},
+    getBoundingClientRect() {{ return {{ width: 80, height: 18 }}; }},
+    addEventListener() {{}},
+    appendChild(c) {{ children.push(c); return c; }},
+    append(...cs) {{ for (const c of cs) children.push(c); }},
+    remove() {{}},
+    set textContent(v) {{ children.length = 0; text = String(v); }},
+    get textContent() {{ return text; }},
+  }};
+}}
+
+const ctx = vm.createContext({{
+  document: {{
+    documentElement: makeNode('html'),
+    createElement: tag => makeNode(tag),
+    addEventListener: () => {{}},
+  }},
+  window: {{}},
+  localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+  sessionStorage: {{ getItem: () => 'test-win', setItem: () => {{}} }},
+  location: {{ search: '' }},
+  URLSearchParams,
+  innerWidth: 412,
+  matchMedia: () => ({{ matches: true, addEventListener: () => {{}} }}),
+  devicePixelRatio: 1,
+  NodeFilter: {{ SHOW_TEXT: 4 }},
+  ResizeObserver: class {{ observe() {{}} disconnect() {{}} }},
+  addEventListener: () => {{}},
+  crypto: {{ randomUUID: () => 'uuid-1' }},
+}});
+vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
+const deckSrc = fs.readFileSync({deck_js!r}, 'utf8').replace(/\\ndeck\\.init\\(\\);\\s*$/, '\\n');
+vm.runInContext(deckSrc, ctx);
+const d = vm.runInContext('({{ Pane }})', ctx);
+
+const p = new d.Pane({{
+  rooms: [],
+  panes: [],
+  setActive() {{}},
+  save() {{}},
+  newRoom() {{}},
+  openMenu() {{}},
+}});
+const kids = p.answers.children;
+const choicesIdx = kids.indexOf(p.choices);
+const cmdIdx = kids.indexOf(p.cmdBar);
+const navToggleIdx = kids.indexOf(p.navToggleBtn);
+const navKeysIdx = kids.indexOf(p.navKeys);
+assert.ok(choicesIdx >= 0);
+assert.ok(cmdIdx > choicesIdx);
+assert.equal(navToggleIdx, cmdIdx + 1);
+assert.equal(navKeysIdx, navToggleIdx + 1);
+assert.deepEqual(
+  p.navKeys.children.map(c => c.textContent),
+  ['←', '↑', '↓', '→', 'Esc', '⏎', '123'],
+);
 """)
