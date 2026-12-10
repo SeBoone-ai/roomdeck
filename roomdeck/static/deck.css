@@ -78,7 +78,10 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .state-input { color: var(--danger); }
 .state-approval { color: var(--approval, var(--warn)); }
 .state-ended { color: var(--muted); }
+.state-failed { color: var(--danger); }
 .state-unknown, .state-standby { color: var(--muted); }
+.view .item .d.fail { background: var(--danger); }
+.view .item.trouble .n { color: var(--warn); }
 #panes { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #panes > * { flex: 1 1 0px; }
 .split { display: flex; min-width: 0; min-height: 0; }

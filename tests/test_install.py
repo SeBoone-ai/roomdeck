@@ -31,8 +31,10 @@ class LaunchTest(unittest.TestCase):
         self.config.write_text('{"commands":[]}\n')
         tools = self.home / "bin"
         tools.mkdir()
-        for name in ("tmux", "python3", "bash", "sh", "dirname"):
-            (tools / name).symlink_to(shutil.which(name))
+        for name in ("tmux", "python3", "bash", "sh", "dirname", "readlink", "realpath"):
+            found = shutil.which(name)
+            if found:
+                (tools / name).symlink_to(found)
         self.env = dict(HOME=str(self.home), SHELL="/bin/sh", PATH=str(tools),
                         ROOMDECK_CONFIG=str(self.config), ROOMDECK_STATE=str(self.state),
                         ROOMDECK_PORT=str(self.port), TERM="xterm")

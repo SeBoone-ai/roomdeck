@@ -181,6 +181,43 @@ class RoomTest(unittest.TestCase):
         self.assertEqual(room.classify_screen(codex, "shell", dict(facts, started="1", exit="0")), "ended")
         self.assertEqual(room.classify_screen("", "codex", dict(facts, dead=True, exit="127")), "failed")
 
+    def test_sessions_lists_open_rooms(self):
+        self.assertEqual(room.open_room("idle", self.home), "room-1")
+        names = [row["name"] for row in room.sessions()]
+        self.assertEqual(names, ["room-1"])
+        self.assertTrue(room.sessions()[0]["id"])
+
+    def test_explain_trouble_names_common_cli_failures(self):
+        dead = {"dead": True, "command": "claude", "started": "1", "exit": "1"}
+        alive = {"dead": False, "command": "claude", "started": "1", "exit": ""}
+        self.assertEqual(room.explain_trouble("", dict(dead, exit="127"), "failed"), "missing")
+        self.assertEqual(room.explain_trouble("bash: claude: command not found", dead, "failed"), "missing")
+        self.assertEqual(room.explain_trouble("Not logged in. Please log in to continue.", alive, "unknown"), "login")
+        self.assertEqual(room.explain_trouble("You've hit your limit. Try again later.", dead, "failed"), "quota")
+        self.assertEqual(room.explain_trouble("Request timed out", dead, "failed"), "timeout")
+        self.assertEqual(room.explain_trouble("some crash", dead, "failed"), "failed")
+        self.assertEqual(room.explain_trouble("ready for input", alive, "input"), "")
+
+    def test_missing_client_binary_is_refused_before_tmux(self):
+        with mock.patch.object(room.shutil, "which", return_value=None):
+            with mock.patch.object(room, "tmux") as fake:
+                with self.assertRaises(room.RoomError) as caught:
+                    room.open_room("idle", self.home)
+                self.assertIn("not installed", str(caught.exception))
+            fake.assert_not_called()
+
+    def test_login_prompt_is_listed_as_approval_with_login_trouble(self):
+        config = Path(os.environ["ROOMDECK_CONFIG"])
+        data = json.loads(config.read_text())
+        data["rooms"]["clients"]["asks-login"] = [
+            "bash", "-c", "printf 'Not logged in. Please log in\\n'; sleep 60",
+        ]
+        config.write_text(json.dumps(data))
+        name = room.open_room("asks-login", self.home)
+        self.assertTrue(wait_for(lambda: room.inspect(name)[1] == "login"))
+        state, trouble, kind = room.inspect(name)
+        self.assertEqual((state, trouble, kind), ("approval", "login", "asks-login"))
+
     def test_close_needs_closing_mark_or_force_and_archives_inbox(self):
         name = room.open_room("idle", self.home)
         with self.assertRaises(room.RoomError) as caught:
