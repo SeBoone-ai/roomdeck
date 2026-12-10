@@ -379,18 +379,31 @@ def build_id():
 ALLOWED_HOSTS, ALLOWED_ORIGINS, DEVICES = load_site()
 
 
+SLOW_TERMINAL = "The terminal took too long to respond. Wait a moment and try again."
+
+
 def room_rows():
     buffers = set(room.tmux("list-buffers", "-F", "#{buffer_name}").stdout.splitlines())
     rows = []
     for row in room.sessions():
-        kind = room.kind_of(row["name"])
+        kind, state, trouble = "", "unknown", ""
         try:
-            state = room.classify(row["name"])
+            state, trouble, kind = room.inspect(row["name"])
         except room.RoomError:
-            state = "unknown"
+            state, trouble = "unknown", "failed"
+        except subprocess.TimeoutExpired:
+            state, trouble = "unknown", "timeout"
         if row["name"] == room.WATCH and state == "input":
             state = "standby"
-        rows.append(dict(row, draft=("draft-" + row["id"]) in buffers, client=kind, state=state, stateLabel=room.STATES[state]))
+        rows.append(dict(
+            row,
+            draft=("draft-" + row["id"]) in buffers,
+            client=kind,
+            state=state,
+            stateLabel=room.STATES.get(state, state),
+            trouble=trouble,
+            troubleLabel=room.TROUBLE_LABELS.get(trouble, ""),
+        ))
     return rows
 
 
@@ -622,6 +635,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._stream(rooms, win, set(query.get("claim", "").split(",")))
         except (room.RoomError, ValueError) as exc:
             return self._send(400, {"error": str(exc)})
+        except subprocess.TimeoutExpired:
+            return self._send(502, {"error": SLOW_TERMINAL})
         except RuntimeError as exc:
             return self._send(502, {"error": str(exc)})
         return self._send(404, {"error": "not found"})
@@ -678,8 +693,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409 if exc.code in (room.EXIT_REFUSED, room.EXIT_UNAVAILABLE) else 400, {"error": str(exc)})
         except (ValueError, TypeError) as exc:
             return self._send(400, {"error": str(exc)})
-        except (RuntimeError, subprocess.TimeoutExpired) as exc:
-            return self._send(502, {"error": str(exc) or "tmux failed"})
+        except subprocess.TimeoutExpired:
+            return self._send(502, {"error": SLOW_TERMINAL})
+        except RuntimeError as exc:
+            return self._send(502, {"error": str(exc) or SLOW_TERMINAL})
 
     def _drop(self):
         if not self._allowed(post=True, content_type="application/octet-stream"):

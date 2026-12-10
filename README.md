@@ -17,6 +17,8 @@ https://github.com/SeBoone-ai/roomdeck 使えるようにして
 
 初回の「AIに頼む」画面には、インストール済みのAIが表示されます。初めての依頼を書いて送り、開いた端末でサインインとフォルダ承認を済ませ、AIの入力欄が出たら「依頼文を貼る」を押し、内容を確認して Enter で送ります。端末上部の「依頼一覧」で戻れます。サインインや作業フォルダの確認を求められたら、ご本人がその画面で進めてください。AI未導入の場合は「使うAIを設定する」から始めます。同じPCでの利用にTailscaleは不要です。実際の依頼を送ると、選んだAIがその提供元に接続し、契約条件が適用されます。
 
+入っていない・サインインが必要・利用上限・応答待ちすぎ・途中停止のときは、何が起きたかと次に何をすればよいかを普通の言葉で出します。どれか1つのAIが止まっても、他の仕事の一覧はそのままです。
+
 In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`. Attach the candidate ZIP for this unpublished version. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
 
 ## Launch from source / 手動で起動する場合
@@ -30,7 +32,7 @@ From the clone or extracted source folder:
 | macOS, Linux, or inside WSL2 | `sh launch.sh` |
 | Windows PowerShell, with a default WSL2 distribution | `.\launch.ps1` |
 
-The launcher installs a per-user copy and prints the local browser URL. A fresh deck opens **Your AI tasks**. Choose an installed AI. Codex and Claude Code offer a draft held on the private tmux socket. Paste it once the AI accepts input, then press Enter. Other clients, including Gemini, use manual terminal entry. Gemini-specific progress detection is unverified. Status labels describe recognized screens. An input-ready screen alone cannot establish that an answer arrived. **Open terminal view** shows the local **main** shell and the advanced room controls. The server keeps running when the terminal closes, while the host OS or WSL distribution is running.
+The launcher installs a per-user copy and prints the local browser URL. A fresh deck opens **Your AI tasks**. Choose an installed AI. Codex and Claude Code offer a draft held on the private tmux socket. Paste it once the AI accepts input, then press Enter. Other clients, including Gemini, use manual terminal entry. Gemini-specific progress detection is unverified. Status labels describe recognized screens, including missing install, sign-in, quota, timeout, and a stopped session, with a next step in plain language. One stuck AI does not hide the other tasks. An input-ready screen alone cannot establish that an answer arrived. **Open terminal view** shows the local **main** shell and the advanced room controls. The server keeps running when the terminal closes, while the host OS or WSL distribution is running.
 
 ## Next launch and updates / 再起動と更新
 

@@ -17,7 +17,7 @@ function iconButton(paths, title) {
   b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   return b;
 }
-const CLIENT_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok', shell: 'Shell' };
+const CLIENT_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok', gemini: 'Gemini', shell: 'Shell' };
 const RENAME = '__rename';
 const MENU_OPTION = '__menu';
 const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', failed:'Failed', unknown: 'Unknown' };
@@ -29,6 +29,15 @@ const NARROW = 700;
 const store = {
   get(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ } },
+};
+const isJa = () => store.get('roomdeck-language', navigator.language.startsWith('ja') ? 'ja' : 'en') === 'ja';
+const ui = (ja, en) => isJa() ? ja : en;
+const TROUBLE_TEXT = {
+  missing: () => ui('入っていません。同じPCにインストールして、もう一度開いてください。','This AI is not installed. Install it on this computer, then open it again.'),
+  login: () => ui('サインインが必要です。この画面の案内に従ってください。','Sign-in is needed. Follow the steps in this terminal.'),
+  quota: () => ui('利用上限です。他の画面の仕事はそのままです。時間をおくか、契約を確認してください。','Allowance used up. Other panes keep running. Wait, or check the plan.'),
+  timeout: () => ui('応答が遅すぎました。他の画面の仕事はそのままです。','This pane took too long. Other panes keep running.'),
+  failed: () => ui('この画面だけ止まりました。他の仕事はそのままです。下の表示を確認してください。','Only this pane stopped. Other tasks keep running. Read the last message below.'),
 };
 const queryParams = new URLSearchParams(location.search);
 const slot = queryParams.get('w') || '1';
@@ -666,10 +675,29 @@ async function copyText(text) {
 
 function shellEscape(path) { return path.replace(/([ \t'"\\$`!&;|<>()[\]{}*?#~^])/g, '\\$1'); }
 
+function plainError(message) {
+  const text = String(message || '');
+  if (/not installed/i.test(text)) return TROUBLE_TEXT.missing();
+  if (/folder was not found|existing absolute path/i.test(text)) {
+    return ui('そのフォルダが見つかりません。空欄にするか、先頭が / のフルパスを入れてください。','That folder was not found. Leave it blank, or enter a full path starting with /.');
+  }
+  if (/No free (room|slot)/i.test(text)) {
+    return ui('空きがありません。終わった部屋を閉じてから、もう一度開いてください。','No free slot. Close a finished room, then try again.');
+  }
+  if (/Choose an (installed )?AI/i.test(text)) {
+    return ui('入っているAIを選んでください。','Choose an AI that is installed on this computer.');
+  }
+  if (/timed out|too long to respond/i.test(text)) return TROUBLE_TEXT.timeout();
+  if (/room changed|Draft unavailable/i.test(text)) {
+    return ui('この部屋は入れ替わりました。依頼一覧から開き直してください。','This room changed. Reopen it from the task list.');
+  }
+  return text;
+}
+
 async function post(path, body) {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(plainError(data.error || `HTTP ${res.status}`));
   return data;
 }
 
@@ -700,7 +728,7 @@ function send(pane, kind, value, target = inputFor(pane), delay = 0) {
   }).catch(err => {
     if (pane.input !== target) return;
     cancelInput(pane);
-    pane.fail(`Send failed: ${err.message}`);
+    pane.fail(ui('送れませんでした。','Could not send. ') + plainError(err.message));
   });
 }
 
@@ -1994,7 +2022,7 @@ const deck = {
       const ja = store.get('roomdeck-language', navigator.language.startsWith('ja') ? 'ja' : 'en') === 'ja';
       document.getElementById('task-guide').hidden = false;
       document.getElementById('task-back').textContent = ja ? '← 依頼一覧' : '← Task list';
-      document.getElementById('task-hint').textContent = ja ? 'AIの案内に従い、入力後は Enter で送信。' : 'Follow the AI prompts. Press Enter to send your input.';
+      document.getElementById('task-hint').textContent = ja ? 'AIの案内に従い、入力後は Enter で送信。1つのAIが止まっても、他の仕事はそのままです。' : 'Follow the AI prompts. Press Enter to send. If one AI stops, the others keep running.';
       const paste = document.getElementById('task-draft');
       paste.textContent = ja ? '依頼文を貼る' : 'Paste request';
       paste.onclick = async () => {
@@ -2234,11 +2262,11 @@ const deck = {
     source.addEventListener('failure', e => {
       const f = JSON.parse(e.data);
       const p = paneOf(f.room);
-      if (p) p.fail(`Stream error: ${f.error}`);
+      if (p) p.fail(ui('この画面だけ一時的に読めません。他の作業はそのままです。','This pane could not be read just now. Other tasks keep running.'));
     });
     source.onerror = () => {
-      if (claim) { this.disconnect(); setTimeout(() => this.resubscribe(), 1000); return; }
-      for (const p of this.panes) if (p.room) p.fail('Stream disconnected');
+      this.disconnect();
+      setTimeout(() => this.resubscribe(), 1000);
     };
     this.source = source;
   },
@@ -2282,8 +2310,11 @@ const deck = {
       }
       this.rooms = updated;
       if (FORCE_EMBED) {
+        const row = updated.find(r => r.name === EMBED_ROOM);
         const draft = document.getElementById('task-draft');
-        draft.hidden = !updated.find(r => r.name === EMBED_ROOM && r.id === EMBED_ID && !['ended','failed'].includes(r.state))?.draft;
+        draft.hidden = !(row && row.id === EMBED_ID && row.draft && !['ended','failed'].includes(row.state));
+        const hint = document.getElementById('task-hint');
+        if (hint && row?.trouble && TROUBLE_TEXT[row.trouble]) hint.textContent = TROUBLE_TEXT[row.trouble]();
       }
       this.guided = data.guided;
       this.clients = data.clients || [];
@@ -2365,6 +2396,7 @@ const deck = {
     if (state === 'working') return 'd g';
     if (state === 'input') return 'd r';
     if (state === 'approval') return 'd y';
+    if (state === 'failed') return 'd fail';
     return 'd';
   },
 
@@ -2383,8 +2415,11 @@ const deck = {
     for (const r of ordered) {
       const item = el('div', 'item' + (shown.has(r.name) ? ' shown' : ''));
       const dot = el('span', this.dotClassForState(r.state));
-      dot.title = STATE_LABELS[r.state] || r.state || '';
+      const trouble = r.trouble && TROUBLE_TEXT[r.trouble] ? TROUBLE_TEXT[r.trouble]() : '';
+      dot.title = trouble || STATE_LABELS[r.state] || r.state || '';
       const labelText = r.label ? `${r.name}  ${r.label}` : r.name;
+      item.title = trouble;
+      if (r.trouble) item.classList.add('trouble');
       item.append(dot, el('span', 'n', labelText), el('span', 's', r.client || ''));
       item.onclick = () => this.openRoom(r.name, this.menuTargetPane());
       view.appendChild(item);
@@ -2456,7 +2491,7 @@ const deck = {
         await this.refresh();
         this.openRoom(data.room, splitIfFull ? this.targetPane() : null);
       } catch (err) {
-        document.getElementById('new-error').textContent = err.message;
+        document.getElementById('new-error').textContent = plainError(err.message);
       }
     };
     dialog.showModal();

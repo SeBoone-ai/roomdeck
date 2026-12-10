@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -243,6 +244,33 @@ class PasteImageTest(unittest.TestCase):
         path = self.save(b"hello", image=False)
         self.assertEqual(path.name, "evil.sh")
         self.assertEqual(path.parent.parent, Path(self.tmp.name) / "drops")
+
+
+class RoomRowsIsolationTest(unittest.TestCase):
+    def test_one_slow_room_does_not_drop_the_task_list(self):
+        rows = [
+            {"name": "room-1", "id": "a" * 32, "created": "1", "cwd": "/tmp", "parent": "",
+             "label": "one", "summary": "", "room": True},
+            {"name": "room-2", "id": "b" * 32, "created": "2", "cwd": "/tmp", "parent": "",
+             "label": "two", "summary": "", "room": True},
+        ]
+
+        def inspect(name):
+            if name == "room-1":
+                raise subprocess.TimeoutExpired("tmux", 10)
+            return "input", "", "codex"
+
+        with mock.patch.object(room, "sessions", return_value=rows), \
+             mock.patch.object(room, "inspect", side_effect=inspect), \
+             mock.patch.object(room, "tmux") as fake_tmux:
+            fake_tmux.return_value = mock.Mock(stdout="\n", returncode=0)
+            listed = server.room_rows()
+        by_name = {row["name"]: row for row in listed}
+        self.assertEqual(by_name["room-1"]["trouble"], "timeout")
+        self.assertEqual(by_name["room-1"]["state"], "unknown")
+        self.assertEqual(by_name["room-2"]["state"], "input")
+        self.assertEqual(by_name["room-2"]["client"], "codex")
+        self.assertIn("too long", by_name["room-1"]["troubleLabel"])
 
 
 class FrameDeltaTest(unittest.TestCase):

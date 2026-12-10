@@ -22,7 +22,7 @@ function copyLabels() {
     language:t('English','日本語'), demo:t('操作例','Try the demo'), heading:t('AIに頼んだ仕事','Your AI tasks'),
     ask:t('何を頼みますか？','What would you like to ask?'), destination:t('送信先','Send to'),
     'empty-title':t('このPCで使うAIを設定しましょう','Connect an AI on this computer'),
-    'empty-info':t('RoomDeckから起動できるAIがまだ見つかっていません。','RoomDeck has not found an AI it can launch yet.'),
+    'empty-info':t('Codex・Claude Code・Antigravity・Gemini・Grok のいずれかが、このPCに入っているか確認してください。','RoomDeck looks for Codex, Claude Code, Antigravity, Gemini, or Grok on this computer.'),
     setup:t('使うAIを設定する','Set up an AI'), recheck:t('もう一度確認','Check again'), 'project-label':t('既存のフォルダを使う（任意）','Use an existing project folder (optional)'), terminal:t('端末画面を開く','Open terminal view')
   };
   for (const [id, value] of Object.entries(labels)) get(id).textContent = value;
@@ -56,6 +56,33 @@ function updateForm() {
   get('submit').textContent = direct ? t('依頼を端末で開く','Open request in terminal') : t('AIの画面を開く','Open AI terminal');
   get('terms').textContent = direct ? t('依頼文は次の端末で貼り付けます。AIのサインインとフォルダ承認を済ませてください。','Sign in and confirm the folder if asked. Paste the request when the AI is ready.') : t('このAIには専用の入力画面があります。開いたら、そこで依頼を入力してください。','This client uses its own input screen. Open it and type your request there.');
 }
+function troubleText(code) {
+  return ({
+    missing: t('入っていません。同じPCにインストールして「もう一度確認」を押してください。','This AI is not installed. Install it on this computer, then press Check again.'),
+    login: t('サインインが必要です。端末を開いて案内に従ってください。','Sign-in is needed. Open the terminal and follow the login steps.'),
+    quota: t('利用上限に達しています。時間をおくか、契約を確認してください。他の仕事はそのままです。','This AI has used up its allowance. Wait, or check the plan. Other tasks keep running.'),
+    timeout: t('応答が遅すぎました。他の仕事はそのままです。端末を開くか、もう一度送ってください。','This AI took too long. Other tasks keep running. Open the terminal or try again.'),
+    failed: t('途中で止まりました。端末を開いて最後の表示を確認してください。他の仕事はそのままです。','This AI stopped. Open the terminal to read the last message. Other tasks keep running.'),
+  })[code] || '';
+}
+function friendlyError(message) {
+  const text = String(message || '');
+  if (/not installed/i.test(text)) return troubleText('missing');
+  if (/folder was not found|existing absolute path/i.test(text)) {
+    return t('そのフォルダが見つかりません。空欄にするか、先頭が / のフルパスを入れてください。','That folder was not found. Leave it blank, or enter a full path starting with /.');
+  }
+  if (/No free (room|slot)/i.test(text)) {
+    return t('空きがありません。終わった仕事の「部屋を閉じる」を押してから、もう一度送ってください。','No free slot. Close a finished task, then try again.');
+  }
+  if (/Choose an (installed )?AI/i.test(text)) {
+    return t('入っているAIを一覧から選んでください。','Choose an AI that is installed on this computer.');
+  }
+  if (/timed out|too long to respond/i.test(text)) return troubleText('timeout');
+  if (/own input screen|Open this AI terminal/i.test(text)) {
+    return t('このAIは専用の入力画面があります。開いた端末で依頼を書いてください。','This AI has its own input screen. Open the terminal and type the request there.');
+  }
+  return text;
+}
 function updateJobs() {
   const jobs = data.rooms.filter(r => r.client && r.client !== 'shell');
   const signature = JSON.stringify([japanese,jobs]);
@@ -68,13 +95,16 @@ function updateJobs() {
     const status = document.createElement('small');
     const key = 'task-reviewed:' + r.id;
     const done = read(key,false) && r.state === 'input';
-    const labels = {approval:t('返事待ち','Needs your reply'),working:t('作業中','Working'),input:t('入力可能','Ready for input'),failed:t('異常終了・端末で原因を確認','Failed · open terminal for details'),ended:t('終了・画面を確認','Session ended · check screen')};
-    status.textContent = (done ? t('完了（確認済み）','Done · reviewed') : labels[r.state] || t('画面を確認','Check screen')) + ' · ' + (names[r.client] || r.client);
+    const labels = {approval:t('返事待ち','Needs your reply'),working:t('作業中','Working'),input:t('入力可能','Ready for input'),failed:t('途中で止まりました','Stopped'),ended:t('終了・画面を確認','Session ended · check screen')};
+    const hint = troubleText(r.trouble);
+    status.textContent = (done ? t('完了（確認済み）','Done · reviewed') : hint || labels[r.state] || t('画面を確認','Check screen')) + ' · ' + (names[r.client] || r.client);
     if (r.state === 'working' || r.state === 'approval') save(key,false);
     const link = document.createElement('a');
     link.href = roomLink(r.name,r.id); link.dataset.job = r.name;
     link.textContent = r.label || r.name;
-    card.dataset.state = r.state; card.append(status,document.createElement('br'),link);
+    card.dataset.state = r.state;
+    if (r.trouble) card.dataset.trouble = r.trouble;
+    card.append(status,document.createElement('br'),link);
     if (r.state === 'input') {
       const button = document.createElement('button');
       button.textContent = done ? t('一覧に戻す','Reopen task') : t('確認済みにする','Mark reviewed');
@@ -91,7 +121,7 @@ function updateJobs() {
           const response = await fetch('../api/close', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({room:r.name,id:r.id})});
           if (!response.ok) throw new Error((await response.json()).error);
           await refresh();
-        } catch (err) {get('message').textContent=err.message; close.disabled=false;}
+        } catch (err) {get('message').textContent=friendlyError(err.message); close.disabled=false;}
       };
       card.append(document.createTextNode(' '), close);
     }
@@ -129,7 +159,7 @@ get('request').onsubmit = async event => {
     if (!response.ok || !result.room) throw new Error(result.error || String(response.status));
     location.assign(roomLink(result.room,result.id));
   } catch (error) {
-    get('message').textContent = t('一覧を確認してから再度お試しください。','Check the task list before trying again. ') + error.message;
+    get('message').textContent = friendlyError(error.message);
     sending = false; get('submit').disabled = false; refresh();
   }
 };

@@ -43,6 +43,25 @@ STATES = {
     "unknown": "Unknown",
     "standby": "Idle",
 }
+TROUBLE_LABELS = {
+    "missing": "This AI is not installed. Install it in the same place you start RoomDeck, then press Check again.",
+    "login": "This AI is waiting for you to sign in. Open the terminal and follow its login steps.",
+    "quota": "This AI has used up its allowance. Wait for it to reset, or check the plan on the provider’s site. Other tasks keep running.",
+    "timeout": "This AI took too long to respond. Other tasks keep running. Open the terminal or try again.",
+    "failed": "This AI stopped unexpectedly. Open the terminal to read the last message. Other tasks keep running.",
+}
+LOGIN_RE = re.compile(
+    r"not logged in|not authenticated|please log ?in|please sign in|sign in to(?:\s|$)|invalid api key|"
+    r"authentication required|unauthori[sz]ed|please run .{0,40}\blogin\b",
+    re.I,
+)
+QUOTA_RE = re.compile(
+    r"\bquota\b|rate[- ]limit|usage limit|credit balance|too many requests|"
+    r"hit your limit|out of credits|resource exhausted|exceeded your",
+    re.I,
+)
+TIMEOUT_RE = re.compile(r"timed? out|deadline exceeded", re.I)
+MISSING_RE = re.compile(r"command not found|\bnot found \(127\)|: not found\b", re.I)
 
 WRAPPER = """cd "$1" || exit
 mode="$2"
@@ -59,7 +78,9 @@ tmux set-option -p -t "$TMUX_PANE" @roomdeck_agent_exit "$agent_rc"
 if [ "$mode" = task ]; then exit "$agent_rc"; fi
 exec "${SHELL:-bash}" """.strip()
 
-FIELD_SEP = "\x1f"
+# tmux 3.5 prints ASCII control bytes in -F output as octal text (\037), so a tab
+# is used. Room names, ids and labels cannot contain tabs.
+FIELD_SEP = "\t"
 EXIT_INVALID, EXIT_REFUSED, EXIT_UNAVAILABLE, EXIT_TMUX = 2, 3, 4, 5
 
 NUMBERED_RE = re.compile(r"^\s*(?:[❯›>]\s*)?\d\.\s")
@@ -143,7 +164,10 @@ def clean_label(name):
 
 def check_dir(path):
     if not path or not os.path.isabs(path) or not os.path.isdir(path):
-        raise RoomError(f"folder must be an existing absolute path: {path!r}", EXIT_INVALID)
+        raise RoomError(
+            "That folder was not found. Leave it blank, or enter a full Linux path starting with /.",
+            EXIT_INVALID,
+        )
     return os.path.realpath(path)
 
 
@@ -232,7 +256,7 @@ def caller_session():
 def open_room(client, directory=None, name="", role=None):
     table = clients()
     if client not in table:
-        raise RoomError(f"unknown client: {client!r}", EXIT_INVALID)
+        raise RoomError("Choose an AI that is installed on this computer.", EXIT_INVALID)
     return _open_room(client, table[client], directory, name, role)
 
 
@@ -247,10 +271,10 @@ def task_clients():
 def open_task(client, prompt=None, directory=None, *, identity=None):
     table = clients()
     if client not in table or client == "shell":
-        raise RoomError("Choose an installed AI.", EXIT_INVALID)
+        raise RoomError("Choose an AI that is installed on this computer.", EXIT_INVALID)
     if prompt is not None:
         if client not in task_clients():
-            raise RoomError("Open this AI terminal to enter a request.", EXIT_INVALID)
+            raise RoomError("This AI has its own input screen. Open the terminal and type the request there.", EXIT_INVALID)
         if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000 or "\0" in prompt:
             raise RoomError("Enter a request of 1 to 4000 characters.", EXIT_INVALID)
     if directory:
@@ -268,6 +292,11 @@ def open_first_shell():
 
 def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None):
     directory = check_dir(directory or str(Path.home()))
+    if argv and not shutil.which(argv[0], path=client_path()):
+        raise RoomError(
+            "This AI is not installed on this computer. Install it, then press Check again.",
+            EXIT_INVALID,
+        )
     label = clean_label(name)
     candidates = {"main": (MAIN,), "watch": (WATCH,)}.get(role, WORK)
     identity = identity or uuid.uuid4().hex
@@ -309,7 +338,11 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
             return room
         if "duplicate session" not in result.stderr:
             raise RoomError(result.stderr.strip() or "tmux new-session failed", EXIT_TMUX)
-    raise RoomError(f"{candidates[0]} is already open" if role in ("main", "watch") else "No free room. Close a task from the task list.", EXIT_UNAVAILABLE)
+    raise RoomError(
+        f"{candidates[0]} is already open" if role in ("main", "watch")
+        else "No free slot. Close a finished task from the list, then try again.",
+        EXIT_UNAVAILABLE,
+    )
 
 
 def pane_facts(session):
@@ -409,13 +442,37 @@ def classify_screen(screen, kind, facts):
     return "unknown"
 
 
-def classify(session):
+def explain_trouble(screen, facts, state=""):
+    text = screen or ""
+    if facts.get("exit") == "127" or MISSING_RE.search(text):
+        return "missing"
+    if QUOTA_RE.search(text):
+        return "quota"
+    if LOGIN_RE.search(text):
+        return "login"
+    if TIMEOUT_RE.search(text):
+        return "timeout"
+    if state == "failed":
+        return "failed"
+    return ""
+
+
+def inspect(session):
     check_session(session)
     facts = pane_facts(session)
     screen = tmux("capture-pane", "-p", "-t", f"={session}:")
     if screen.returncode:
         raise RoomError(screen.stderr.strip() or "capture-pane failed", EXIT_TMUX)
-    return classify_screen(screen.stdout, kind_of(session), facts)
+    kind = kind_of(session)
+    state = classify_screen(screen.stdout, kind, facts)
+    trouble = explain_trouble(screen.stdout, facts, state)
+    if state == "unknown" and trouble == "login":
+        state = "approval"
+    return state, trouble, kind
+
+
+def classify(session):
+    return inspect(session)[0]
 
 
 def close_room(room, force=False, identity=None):
@@ -523,7 +580,7 @@ def main(argv=None):
         print(f"room: {exc}", file=sys.stderr)
         return exc.code
     except subprocess.TimeoutExpired:
-        print("room: tmux timed out", file=sys.stderr)
+        print("room: The terminal took too long to respond. Try again.", file=sys.stderr)
         return EXIT_TMUX
     return 0
 
