@@ -2,8 +2,8 @@
 
 AIに頼んだ仕事を一覧にして、返事を待っている仕事から答えられます。
 
-**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[自分のPCで使う](#自分のpcで使う)**
-候補ZIPでは、展開したフォルダの `roomdeck/static/try.html` を開いてください。読書会の案内の返事を選ぶと、案内文が変わります。ログイン・AI利用料は不要です。日本語と英語を切り替えられます。
+**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[最新リリース ZIP (v0.2.0)](https://github.com/SeBoone-ai/roomdeck/releases/latest)** · **[自分のPCで使う](#自分のpcで使う)**
+リリース ZIP を使う場合は、展開したフォルダの `roomdeck/static/try.html` を開いてもお試しいただけます。読書会の案内の返事を選ぶと、案内文が変わります。ログイン・AI利用料は不要です。日本語と英語を切り替えられます。
 
 ## 自分のPCで使う
 
@@ -13,11 +13,11 @@ PCのファイルを操作できるAIに、この一行を送ってください�
 https://github.com/SeBoone-ai/roomdeck 使えるようにして
 ```
 
-**今回の候補版は未公開です。** 候補版を使う場合はZIPを添付するか、展開したフォルダをそのAIで開いてから同じ依頼を送ります。URLだけなら現在の公開版になります。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
+Git を使わずに始めたい場合は、[最新のリリース ZIP（v0.2.0）](https://github.com/SeBoone-ai/roomdeck/releases/latest) をダウンロードして展開したフォルダをそのAIで開いてから、同じ依頼を送ることもできます。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
 
 初回の「AIに頼む」画面には、インストール済みのAIが表示されます。初めての依頼を書いて送り、開いた端末でサインインとフォルダ承認を済ませ、AIの入力欄が出たら「依頼文を貼る」を押し、内容を確認して Enter で送ります。端末上部の「依頼一覧」で戻れます。サインインや作業フォルダの確認を求められたら、ご本人がその画面で進めてください。AI未導入の場合は「使うAIを設定する」から始めます。同じPCでの利用にTailscaleは不要です。実際の依頼を送ると、選んだAIがその提供元に接続し、契約条件が適用されます。
 
-In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`. Attach the candidate ZIP for this unpublished version. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
+In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`, or download the latest release ZIP (`v0.2.0`) from [Releases](https://github.com/SeBoone-ai/roomdeck/releases/latest) and pass the extracted folder to your agent. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
 
 ## Launch from source / 手動で起動する場合
 
@@ -46,7 +46,7 @@ Each new task starts in a separate directory under the state directory’s `work
 
 ### Verification scope
 
-The candidate is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px checks exercise the task list and terminal. Windows 11 PowerShell → WSL2 → Windows browser, native macOS Terminal → Safari, and provider sign-in, approvals and actual answers require separate manual verification.
+RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px checks exercise the task list and terminal. Windows 11 PowerShell → WSL2 → Windows browser, native macOS Terminal → Safari, and provider sign-in, approvals and actual answers require separate manual verification.
 
 ### Optional settings
 

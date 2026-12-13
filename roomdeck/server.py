@@ -945,6 +945,7 @@ class Handler(BaseHTTPRequestHandler):
                         "home": str(Path.home()),
                         "commands": load_commands(),
                         "buildId": build_id(),
+                        "chatView": chat.enabled(),
                     },
                 )
             if path == "/api/snapshot":
@@ -961,6 +962,7 @@ class Handler(BaseHTTPRequestHandler):
                     "home": str(Path.home()),
                     "commands": load_commands(),
                     "buildId": build_id(),
+                    "chatView": chat.enabled(),
                     "usage": usage_data,
                     "asks": load_asks(),
                     "statusCard": (room.state_dir() / "status.md").read_text(encoding="utf-8") if (room.state_dir() / "status.md").is_file() else "",
@@ -1235,7 +1237,7 @@ class Handler(BaseHTTPRequestHandler):
         payload = json.dumps({"room": session, "conv": tail.conv, "cli": tail.cli,
                               "openTurn": tail.open_turn, "pendingAction": action,
                               "events": events, **self._chat_meta(tail)}, ensure_ascii=False)
-        self.wfile.write(f"id: {tail.conv}:{tail.last_seq}\nevent: chat\ndata: {payload}\n\n".encode())
+        self.wfile.write(f"id: {tail.event_id()}\nevent: chat\ndata: {payload}\n\n".encode())
         self.wfile.flush()
 
     def _stream(self, rooms, win, claims):
