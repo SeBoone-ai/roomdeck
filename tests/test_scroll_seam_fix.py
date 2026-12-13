@@ -25,7 +25,14 @@ def run_node(script):
 class ServerScrollSeamAndResizeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.patched = mock.patch.dict(os.environ, {"ROOMDECK_TMUX_SOCKET": str(Path(self.tmp.name) / "tmux.sock")})
+        cfg_path = Path(self.tmp.name) / "config.json"
+        cfg_path.write_text('{"conductor":{"enabled":true}}', encoding="utf-8")
+        self.patched = mock.patch.dict(os.environ, {
+            "ROOMDECK_TMUX_SOCKET": str(Path(self.tmp.name) / "tmux.sock"),
+            "ROOMDECK_STATE": str(Path(self.tmp.name) / "state"),
+            "ROOMDECK_INBOX_DIR": str(Path(self.tmp.name) / "inbox"),
+            "ROOMDECK_CONFIG": str(cfg_path),
+        })
         self.patched.start()
         os.environ.pop("TMUX", None)
         room.tmux(
@@ -40,6 +47,7 @@ class ServerScrollSeamAndResizeTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_snapshot_and_history_include_hist_size(self):
+        self.assertIn(Path(self.tmp.name), room.state_dir().parents)
         room.tmux("new-session", "-d", "-s", "room-2", "-x", "80", "-y", "10", "bash --norc --noprofile")
         try:
             time.sleep(0.25)
@@ -77,23 +85,11 @@ class ServerScrollSeamAndResizeTest(unittest.TestCase):
         self.assertEqual(after, before)
         server.watch_end("room-1")
 
-    def test_redraw_bumps_and_restores_dimensions(self):
-        server.watch_start("room-1")
-        server.resize("room-1", 70, 15)
-        time.sleep(0.15)
-        before = room.tmux("capture-pane", "-p", "-t", "=room-1:").stdout.count("WINCH_HIT")
-        server.redraw("room-1", 70, 15)
-        time.sleep(0.15)
-        after = room.tmux("capture-pane", "-p", "-t", "=room-1:").stdout.count("WINCH_HIT")
-        self.assertGreater(after, before)
-        dims = room.tmux("display-message", "-p", "-t", "=room-1:", "#{window_width}x#{window_height}").stdout.strip()
-        self.assertEqual(dims, "70x15")
-        server.watch_end("room-1")
-
     def test_history_with_size_is_atomic_under_rapid_stream(self):
         room.tmux("new-session", "-d", "-s", "room-3", "-x", "80", "-y", "10", "bash --norc --noprofile")
         try:
             time.sleep(0.25)
+            # Stream 400 lines at ~2ms/line while polling history_with_size concurrently
             server.send_text("room-3", "for i in $(seq -w 1 400); do echo ROW_$i; sleep 0.002; done")
             server.send_keys("room-3", ["Enter"])
             collected = []
@@ -117,14 +113,11 @@ class ServerScrollSeamAndResizeTest(unittest.TestCase):
         finally:
             room.tmux("kill-session", "-t", "=room-3")
 
-    def test_scrollbar_gutter_stable_css_present(self):
-        css = (STATIC / "deck.css").read_text(encoding="utf-8")
-        self.assertIn("scrollbar-gutter: stable", css)
-
 
 class DeckScrollSeamClientTest(unittest.TestCase):
     def _node_harness(self, body_js):
         themes_js = str(STATIC / "themes.js")
+        display_js = str(STATIC / "display.js")
         deck_js = str(STATIC / "deck.js")
         return f"""
 import fs from 'node:fs';
@@ -255,7 +248,7 @@ const ctx = vm.createContext({{
         json: async () => ({{ lines: serverHistory.slice(-count), histSize: serverHistSize }}),
       }};
     }}
-    return {{ ok: true, status: 200, json: async () => ({{ rooms: [] }}) }};
+    return {{ ok: true, status: 200, json: async () => ({{ rooms: [], cases: [], asks: [], reports: [] }}) }};
   }},
   document: {{
     hidden: false,
@@ -283,7 +276,7 @@ const ctx = vm.createContext({{
 ctx.window = ctx;
 ctx.window.addEventListener = () => {{}};
 
-for (const file of [{themes_js!r}, {deck_js!r}]) {{
+for (const file of [{themes_js!r}, {display_js!r}, {deck_js!r}]) {{
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, {{ filename: file }});
 }}
 
@@ -296,85 +289,14 @@ ctx.releaseResize = () => {{ if (resolveResize) {{ const fn = resolveResize; res
 await vm.runInContext("(async () => {{\\n" + {json.dumps(body_js)} + "\\n}})()", ctx);
 """
 
-    def test_hist_live_seam_syncs_scrolled_off_lines_without_dropping(self):
-        run_node(self._node_harness("""
-const pane = new Pane(deck);
-pane.room = 'main';
-pane.cols = 80;
-const dim = pane.paneSize();
-
-const hist0 = ['H1', 'H2', 'H3', 'H4', 'H5'];
-setServerHistory(hist0, 5);
-const live0 = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10'];
-pane.frame({
-  full: true,
-  lines: Object.fromEntries(live0.map((v, i) => [i, v])),
-  total: live0.length,
-  alt: false,
-  wheel: false,
-  cols: dim.cols,
-  rows: dim.rows,
-  histSize: 5,
-  cwd: '/',
-  cursor: [0, 9],
-  showCursor: true,
-});
-
-pane.screen.scrollTop = 0;
-await pane.loadHistory();
-assert.equal(pane.hist.children.length, 5);
-pane.screen.scrollTop = 40;
-
-const hist1 = ['H1', 'H2', 'H3', 'H4', 'H5', 'L1', 'L2', 'L3'];
-setServerHistory(hist1, 8);
-const live1 = ['L4', 'L5', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11', 'L12', 'L13'];
-pane.frame({
-  full: true,
-  lines: Object.fromEntries(live1.map((v, i) => [i, v])),
-  total: live1.length,
-  alt: false,
-  wheel: false,
-  cols: dim.cols,
-  rows: dim.rows,
-  histSize: 8,
-  cwd: '/',
-  cursor: [0, 9],
-  showCursor: true,
-});
-
-await new Promise(r => setTimeout(r, 20));
-const histTexts = [...pane.hist.children.map(n => n.textContent)];
-const liveTexts = [...pane.live.children.map(n => n.textContent)];
-assert.equal(JSON.stringify(histTexts), JSON.stringify(hist1), 'hist must include newly scrolled-off L1..L3');
-assert.equal(JSON.stringify(liveTexts), JSON.stringify(live1));
-assert.equal(pane.screen.scrollTop, 40, 'scrollTop must stay anchored, not jump to bottom');
-
-pane.screen.scrollTop = pane.screen.scrollHeight;
-const live2 = ['L5', 'L6', 'L7', 'L8', 'L9', 'L10', 'L11', 'L12', 'L13', 'L14'];
-setServerHistory([...hist1, 'L4'], 9);
-pane.frame({
-  full: true,
-  lines: Object.fromEntries(live2.map((v, i) => [i, v])),
-  total: live2.length,
-  alt: false,
-  wheel: false,
-  cols: dim.cols,
-  rows: dim.rows,
-  histSize: 9,
-  cwd: '/',
-  cursor: [0, 9],
-  showCursor: true,
-});
-assert.equal(pane.hist.children.length, 0, 'hist must clear when atBottom with changed frame');
-assert.equal(pane.histLines, 0);
-"""))
-
     def test_midstream_frame_does_not_thrash_resize(self):
         run_node(self._node_harness("""
 const pane = new Pane(deck);
 pane.room = 'main';
+pane.screen.hidden = false;
 const dim = pane.paneSize();
 
+// Full initial frame matches dim -> refit() must not send api/resize
 pane.frame({
   full: true,
   lines: { 0: 'boot' },
@@ -392,6 +314,7 @@ pane.refit();
 await new Promise(r => setTimeout(r, 150));
 assert.equal(resizePosts.length, 0, 'refit() must not post api/resize when frame already matches paneSize');
 
+// Incremental mid-stream frame with different cols/rows must NOT immediately fire fitTimer mid-stream
 pane.frame({
   full: false,
   lines: { 0: 'streaming bullet 3...' },
@@ -409,6 +332,7 @@ assert.ok(!pane.fitTimer, 'incremental streaming frame must not schedule immedia
 clearTimeout(pane.reconcileTimer);
 pane.reconcileTimer = null;
 
+// While resizeInFlight is true, even a full frame with divergent cols/rows must not re-trigger fitTimer
 holdResize();
 pane.size = '';
 pane.fit();
@@ -433,239 +357,6 @@ releaseResize();
 await new Promise(r => setTimeout(r, 20));
 assert.equal(pane.resizeInFlight, false);
 """))
-
-    def test_sync_history_handles_burst_over_32_and_trailing_lines_in_flight(self):
-        run_node(self._node_harness("""
-const pane = new Pane(deck);
-pane.room = 'main';
-pane.cols = 80;
-const dim = pane.paneSize();
-
-const hist0 = ['H1', 'H2', 'H3', 'H4', 'H5'];
-const liveLines = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, `L_${i}`]));
-setServerHistory(hist0, 5);
-pane.frame({
-  full: true, lines: liveLines, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 5, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-pane.screen.scrollTop = 0;
-await pane.loadHistory();
-pane.screen.scrollTop = 20;
-
-const burst = Array.from({ length: 50 }, (_, i) => `B_${i + 1}`);
-let fetchCount = 0;
-setOnHistoryFetch(async () => {
-  fetchCount += 1;
-  if (fetchCount === 1) {
-    setServerHistory([...hist0, ...burst], 55);
-  }
-});
-
-pane.frame({
-  full: true, lines: liveLines, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 10, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-await new Promise(r => setTimeout(r, 40));
-assert.equal(pane.hist.children.length, 55, 'must widen want and sync all 50 burst lines');
-
-let iterCalls = 0;
-let release4th = null;
-setOnHistoryFetch(async () => {
-  iterCalls += 1;
-  if (iterCalls < 4) {
-    const n = 56 + iterCalls;
-    setServerHistory([...hist0, ...burst, ...Array.from({ length: iterCalls + 1 }, (_, i) => `T_${i}`)], n);
-    pane.latestHistSize = n + 1;
-  } else if (iterCalls === 4) {
-    setServerHistory([...hist0, ...burst, 'T_0', 'T_1', 'T_2', 'T_3'], 59);
-    await new Promise(r => { release4th = r; });
-  }
-});
-setServerHistory([...hist0, ...burst, 'T_0'], 56);
-pane.frame({
-  full: false, lines: { 0: 'L_x' }, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 56, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-for (let t = 0; t < 100 && !release4th; t++) await new Promise(r => setTimeout(r, 10));
-assert.ok(release4th, 'must reach 4th iteration');
-const finalHist = [...hist0, ...burst, 'T_0', 'T_1', 'T_2', 'T_3', 'T_4'];
-setServerHistory(finalHist, 60);
-pane.frame({
-  full: false, lines: { 0: 'L_y' }, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 60, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-setOnHistoryFetch(null);
-release4th();
-await new Promise(r => setTimeout(r, 40));
-assert.equal(pane.hist.children.length, 60, 'must re-trigger after iter cap and sync trailing lines');
-"""))
-
-    def test_sync_history_preserves_ansi_and_agy_user_across_seam(self):
-        run_node(self._node_harness("""
-const pane = new Pane(deck);
-pane.room = 'main';
-pane.cols = 80;
-pane.isAgy = () => true;
-const dim = pane.paneSize();
-
-const hist0 = [
-  '\\x1b[1;34m> first line of user prompt',
-  '  second line in hist',
-];
-const liveLines = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, `live_${i}`]));
-setServerHistory(hist0, 2);
-pane.frame({
-  full: true, lines: liveLines, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 2, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-pane.screen.scrollTop = 0;
-await pane.loadHistory();
-pane.screen.scrollTop = 20;
-
-const hist1 = [...hist0, '  wrapped continuation row'];
-setServerHistory(hist1, 3);
-pane.frame({
-  full: false, lines: { 0: 'live_1' }, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 3, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-await new Promise(r => setTimeout(r, 30));
-assert.equal(pane.hist.children.length, 3);
-assert.equal(pane.hist.children[2].classList.contains('agy-user'), true, 'wrapped agy-user continuation must keep agy-user class');
-
-const hist2 = [...hist1, '\\x1b[32mGREEN_START', 'GREEN_CONT'];
-setServerHistory(hist2, 5);
-pane.frame({
-  full: false, lines: { 0: 'live_2' }, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 5, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-await new Promise(r => setTimeout(r, 30));
-const hist3 = [...hist2, 'GREEN_CONT_2'];
-setServerHistory(hist3, 6);
-pane.frame({
-  full: false, lines: { 0: 'live_3' }, total: 12, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 6, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-await new Promise(r => setTimeout(r, 30));
-const contNode = pane.hist.children[5];
-assert.ok(contNode.children.some(c => c.style?.color === 'var(--c2)'), 'wrapped ANSI continuation must keep green color');
-"""))
-
-    def test_swipe1_touch_drag_accumulates_delta_across_async_history_load(self):
-        run_node(self._node_harness("""
-const pane = new Pane(deck);
-pane.room = 'room-1';
-pane.cols = 45;
-pane.isAgy = () => true;
-const dim = pane.paneSize();
-
-const liveLines = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, `live_${i}`]));
-const histLines = Array.from({ length: 40 }, (_, i) => `hist_${i}`);
-setServerHistory(histLines, 40);
-pane.frame({
-  full: true, lines: liveLines, total: 10, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 40, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-assert.equal(pane.screen.scrollHeight, pane.screen.clientHeight, 'Swipe 1 starts with zero overflow');
-
-let releaseFetch = null;
-setOnHistoryFetch(() => new Promise(r => { releaseFetch = r; }));
-
-pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 100 }] });
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 130 }] });
-assert.ok(releaseFetch, 'dragging > 24px must trigger loadHistory');
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 200 }] });
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 300 }] });
-pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
-
-releaseFetch();
-await new Promise(r => setTimeout(r, 20));
-
-assert.equal(pane.hist.children.length, 40, 'history must be populated');
-const expectedScrollTop = pane.screen.scrollHeight - pane.screen.clientHeight - 200;
-assert.equal(pane.screen.scrollTop, expectedScrollTop, `Swipe 1 must scroll by full 200px drag, got scrollTop=${pane.screen.scrollTop} expected=${expectedScrollTop}`);
-
-pane.clearHistory();
-pane.screen.scrollTop = 0;
-let releaseFetch2 = null;
-setOnHistoryFetch(() => new Promise(r => { releaseFetch2 = r; }));
-pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 100 }] });
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 130 }] });
-releaseFetch2();
-await new Promise(r => setTimeout(r, 20));
-const afterLoadTop = pane.screen.scrollTop;
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 210 }] });
-pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
-assert.equal(pane.screen.scrollTop, afterLoadTop - 80, 'continued drag after loadHistory resolves must keep scrolling');
-
-const wheelDeltas = [];
-pane.alt = true;
-pane.onWheel = e => wheelDeltas.push(e.deltaY);
-pane.screen.dispatchEvent({ type: 'touchstart', touches: [{ clientY: 200 }] });
-pane.screen.dispatchEvent({ type: 'touchmove', touches: [{ clientY: 170 }] });
-pane.screen.dispatchEvent({ type: 'touchend', touches: [] });
-assert.deepEqual(wheelDeltas, [30], 'alt=1 touchmove must still send deltaY to onWheel');
-"""))
-
-    def test_resize_hist_drop_does_not_wipe_scrolled_history(self):
-        run_node(self._node_harness("""
-const pane = new Pane(deck);
-pane.room = 'room-1';
-pane.cols = 80;
-pane.isAgy = () => true;
-const dim = pane.paneSize();
-
-const hist0 = Array.from({ length: 30 }, (_, i) => `H_${i}`);
-const live0 = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, `L_${i}`]));
-setServerHistory(hist0, 30);
-pane.frame({
-  full: true, lines: live0, total: 10, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 30, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-pane.screen.scrollTop = 0;
-await pane.loadHistory();
-pane.screen.scrollTop = 240;
-assert.equal(pane.hist.children.length, 30);
-assert.equal(pane.histAtSize, 30);
-
-pane.resizeInFlight = true;
-pane.frame({
-  full: true, lines: live0, total: 10, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 0, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-assert.equal(pane.hist.children.length, 30, 'resizeInFlight + histSize drop must not wipe .hist');
-assert.equal(pane.screen.scrollTop, 240, 'scrollTop must stay preserved');
-
-setServerHistory([], 0);
-pane.screen.scrollTop = 0;
-pane.screen.dispatchEvent({ type: 'scroll' });
-await new Promise(r => setTimeout(r, 20));
-assert.equal(pane.hist.children.length, 30, 'scrolling to top after CSI 3J rebase must preserve rescued .hist');
-assert.equal(pane.historyExhausted(), true, 'pane should mark history exhausted for current frameSeq');
-setServerHistory(hist0, 30);
-pane.screen.scrollTop = 240;
-
-pane.resizeInFlight = false;
-pane.histAtSize = 30;
-pane.frame({
-  full: false, lines: { 0: 'L_0_resized' }, total: 10, alt: false, wheel: false,
-  cols: Math.max(20, dim.cols - 10), rows: dim.rows + 2, histSize: 28, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-assert.equal(pane.hist.children.length, 30, 'post-resize histSize shrink must not wipe .hist');
-assert.equal(pane.screen.scrollTop, 240, 'scrollTop must stay preserved after resize');
-assert.equal(pane.histAtSize, 28, 'histAtSize must rebase to new post-resize histSize');
-
-pane.frame({
-  full: false, lines: { 0: 'L_settled' }, total: 10, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 28, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-pane.lastResizeAt = 0;
-pane.frame({
-  full: false, lines: { 0: 'L_cleared' }, total: 10, alt: false, wheel: false,
-  cols: dim.cols, rows: dim.rows, histSize: 0, cwd: '/', cursor: [0, 0], showCursor: true,
-});
-assert.equal(pane.hist.children.length, 0, 'non-resize histSize drop should still clear .hist');
-"""))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Shared storage helpers for the RoomDeck Remind queue (asks.json)."""
+
+from datetime import datetime, timezone
+import fcntl
+import json
+import os
+from pathlib import Path
+import time
+import uuid
+
+KINDS = ("ask", "proposal")
+PROPOSAL_DECISIONS = ("approve_rec", "dismiss")
+SURFACE_COOLDOWN_S = 4 * 3600
+DISMISS_DEDUP_S = 24 * 3600
+DEFAULT_PROPOSAL_CHOICES = [
+    {"id": "approve_rec", "label": "Proceed with recommended", "style": "primary"},
+    {"id": "dismiss", "label": "Alternative / Dismiss", "style": "secondary"},
+]
+
+
+def asks_path() -> Path:
+    default = Path(os.environ.get("ROOMDECK_STATE") or Path.home() / ".local/state/roomdeck") / "asks.json"
+    return Path(os.environ.get("ROOMDECK_ASKS_PATH") or default)
+
+
+def proposal_log_path() -> Path:
+    return asks_path().with_name("proposal-decisions.jsonl")
+
+
+def read_raw_asks(path: Path | None = None) -> list[dict]:
+    target = path or asks_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [r for r in data if isinstance(r, dict) and r.get("id")] if isinstance(data, list) else []
+
+
+def save_asks(items: list[dict], path: Path | None = None) -> None:
+    target = path or asks_path()
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = target.with_suffix(f".{os.getpid()}.tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+        json.dump(items, out, ensure_ascii=False, indent=2)
+    os.replace(tmp, target)
+
+
+def with_asks_lock(path: Path, fn):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return fn()
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _epoch(ts) -> float | None:
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def kind_of(item: dict) -> str:
+    return "proposal" if item.get("kind") == "proposal" else "ask"
+
+
+def normalize(item: dict) -> dict:
+    out = dict(item)
+    out["kind"] = kind_of(item)
+    if out["kind"] == "proposal" and not isinstance(out.get("choices"), list):
+        out["choices"] = [dict(c) for c in DEFAULT_PROPOSAL_CHOICES]
+    return out
+
+
+def surface_due(item: dict, now: float | None = None) -> bool:
+    last = _epoch(item.get("talk_surfaced_at"))
+    if last is None:
+        return True
+    return (now if now is not None else time.time()) - last >= SURFACE_COOLDOWN_S
+
+
+def append_proposal_decision(record: dict, path: Path | None = None) -> None:
+    target = path or proposal_log_path()
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(target, "a", encoding="utf-8") as out:
+        out.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def read_proposal_decisions(path: Path | None = None) -> list[dict]:
+    target = path or proposal_log_path()
+    try:
+        lines = target.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def recently_dismissed(dedup_key: str, now: float | None = None) -> bool:
+    if not dedup_key:
+        return False
+    current = now if now is not None else time.time()
+    for rec in read_proposal_decisions():
+        if rec.get("decision") != "dismiss" or rec.get("dedup_key") != dedup_key:
+            continue
+        ts = _epoch(rec.get("decided_at"))
+        if ts is not None and current - ts < DISMISS_DEDUP_S:
+            return True
+    return False
+
+
+def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None:
+    """Queue a proposal card; None when deduplicated by open task or recent decision."""
+    target = path or asks_path()
+    card = normalize(dict(entry, kind=kind))
+    card.setdefault("id", f"ask-{uuid.uuid4().hex[:8]}")
+    card.setdefault("asked_at", now_iso())
+    for key in ("talk_surfaced_at", "talk_opened_at", "thread_id"):
+        card.setdefault(key, None)
+    card.setdefault("talk_surface_count", 0)
+    if recently_dismissed(str(card.get("dedup_key") or "")):
+        return None
+
+    def update():
+        items = read_raw_asks(target)
+        src = card.get("source_task_id")
+        for r in items:
+            if kind_of(r) != "proposal":
+                continue
+            if src and r.get("source_task_id") == src:
+                return None
+        items.append(card)
+        save_asks(items, target)
+        return card["id"]
+
+    return with_asks_lock(target, update)
+
+
+def submit_proposal(entry: dict, path: Path | None = None) -> str | None:
+    """Queue a proposal card; None when deduplicated by open source_task_id or a recent dismiss."""
+    return _submit_card(entry, "proposal", path)
+
+
+def update_ask(ask_id: str, fn, path: Path | None = None) -> dict | None:
+    target = path or asks_path()
+
+    def update():
+        items = read_raw_asks(target)
+        hit = None
+        for r in items:
+            if r.get("id") == ask_id:
+                fn(r)
+                hit = r
+        if hit is not None:
+            save_asks(items, target)
+        return hit
+
+    return with_asks_lock(target, update)
+
+
+def drop_ask(ask_id: str, path: Path | None = None) -> dict | None:
+    target = path or asks_path()
+
+    def update():
+        items = read_raw_asks(target)
+        hit = next((r for r in items if r.get("id") == ask_id), None)
+        if hit is not None:
+            save_asks([r for r in items if r.get("id") != ask_id], target)
+        return hit
+
+    return with_asks_lock(target, update)

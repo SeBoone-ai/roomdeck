@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""roomdeck-ask: manage the RoomDeck Remind queue (~/.local/state/roomdeck/asks.json)."""
+
+import argparse
+import json
+import sys
+import time
+import uuid
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from roomdeck import ask_store, room  # noqa: E402
+
+store_path = ask_store.asks_path
+load_asks = ask_store.read_raw_asks
+with_lock = ask_store.with_asks_lock
+save_asks = ask_store.save_asks
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    text = " ".join((args.text or "").split()).strip()
+    sender = " ".join((args.sender or "").split()).strip()
+    owner = " ".join((args.room or "").split()).strip() or sender
+    case = " ".join((args.case or "").split()).strip()
+    if_yes = " ".join((args.if_yes or "").split()).strip()
+    if_no = " ".join((args.if_no or "").split()).strip()
+    recommend = " ".join((getattr(args, "recommend", "") or "").split()).strip()
+    detail = " ".join((getattr(args, "detail", "") or "").split()).strip()
+    artifact = (getattr(args, "artifact", "") or "").strip()
+    workdir = (getattr(args, "workdir", "") or "").strip()
+    kind = getattr(args, "kind", "ask") or "ask"
+    if not text or not sender:
+        print("roomdeck-ask: --from and question text are required", file=sys.stderr)
+        return 2
+    if not (room.is_room(owner) and room.is_room(sender)):
+        print("roomdeck-ask: valid --from and --room required", file=sys.stderr)
+        return 2
+
+    path = store_path()
+    ask_id = f"ask-{uuid.uuid4().hex[:8]}"
+    entry = {
+        "id": ask_id,
+        "text": text,
+        "if_yes": if_yes,
+        "if_no": if_no,
+        "case": case,
+        "from": sender,
+        "room": owner,
+        "asked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    if recommend:
+        entry["recommend"] = recommend
+    if detail:
+        entry["detail"] = detail
+    if artifact:
+        entry["artifact"] = artifact
+    if workdir:
+        entry["workdir"] = workdir
+    if kind == "proposal":
+        entry["kind"] = "proposal"
+        for key in ("source_task_id", "dedup_key", "artifact_label", "recommend_brief"):
+            val = " ".join((getattr(args, key, "") or "").split()).strip()
+            if val:
+                entry[key] = val
+    try:
+        ref = room.session_ref(owner)
+    except Exception:
+        ref = ""
+    if ref:
+        entry["session_ref"] = ref
+
+    if kind == "proposal":
+        queued = ask_store.submit_proposal(entry, path)
+        if queued is None:
+            print("roomdeck-ask: duplicate proposal skipped", file=sys.stderr)
+            return 3
+    else:
+        def update():
+            items = load_asks(path)
+            items.append(entry)
+            save_asks(items, path)
+
+        with_lock(path, update)
+
+    if getattr(args, "json", False):
+        print(json.dumps({"id": ask_id, "ask_id": ask_id}, ensure_ascii=False))
+    else:
+        print(ask_id)
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    items = [ask_store.normalize(r) for r in load_asks()]
+    if getattr(args, "proposals", False):
+        items = [r for r in items if r["kind"] == "proposal" and (args.all or ask_store.surface_due(r))]
+    if args.json:
+        print(json.dumps(items, ensure_ascii=False))
+        return 0
+    for r in items:
+        print("\t".join([
+            str(r.get("id") or ""),
+            str(r.get("room") or r.get("from") or ""),
+            str(r.get("from") or ""),
+            str(r.get("case") or ""),
+            str(r.get("text") or ""),
+            str(r.get("if_yes") or ""),
+            str(r.get("if_no") or ""),
+            str(r.get("asked_at") or ""),
+        ]))
+    return 0
+
+
+def cmd_drop(args: argparse.Namespace) -> int:
+    target_id = (args.id or "").strip()
+    if not target_id:
+        print("roomdeck-ask: id required", file=sys.stderr)
+        return 2
+    path = store_path()
+
+    def update():
+        items = load_asks(path)
+        kept = [r for r in items if r.get("id") != target_id]
+        if len(kept) == len(items):
+            return False
+        save_asks(kept, path)
+        return True
+
+    if not with_lock(path, update):
+        print(f"roomdeck-ask: not found: {target_id}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_mark_surfaced(args: argparse.Namespace) -> int:
+    def mark(r):
+        r["talk_surfaced_at"] = ask_store.now_iso()
+        r["talk_surface_count"] = int(r.get("talk_surface_count") or 0) + 1
+
+    if ask_store.update_ask((args.id or "").strip(), mark) is None:
+        print(f"roomdeck-ask: not found: {args.id}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="roomdeck-ask")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p_add = sub.add_parser("add")
+    p_add.add_argument("--from", dest="sender", required=True)
+    p_add.add_argument("--room", default="")
+    p_add.add_argument("--case", default="")
+    p_add.add_argument("--yes", dest="if_yes", default="")
+    p_add.add_argument("--no", dest="if_no", default="")
+    p_add.add_argument("--recommend", default="")
+    p_add.add_argument("--detail", default="")
+    p_add.add_argument("--artifact", default="")
+    p_add.add_argument("--workdir", default="")
+    p_add.add_argument("--json", action="store_true")
+    p_add.add_argument("--kind", choices=ask_store.KINDS, default="ask")
+    p_add.add_argument("--source-task-id", default="")
+    p_add.add_argument("--dedup-key", default="")
+    p_add.add_argument("--artifact-label", default="")
+    p_add.add_argument("--recommend-brief", default="")
+    p_add.add_argument("text")
+    p_list = sub.add_parser("list")
+    p_list.add_argument("--json", action="store_true")
+    p_list.add_argument("--proposals", action="store_true", help="proposal cards not surfaced within the cooldown")
+    p_list.add_argument("--all", action="store_true", help="with --proposals: include cards still in cooldown")
+    p_drop = sub.add_parser("drop")
+    p_drop.add_argument("id")
+    p_mark = sub.add_parser("mark-surfaced")
+    p_mark.add_argument("id")
+    args = parser.parse_args(argv)
+    if args.cmd == "add":
+        return cmd_add(args)
+    if args.cmd == "list":
+        return cmd_list(args)
+    if args.cmd == "mark-surfaced":
+        return cmd_mark_surfaced(args)
+    return cmd_drop(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

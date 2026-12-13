@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from roomdeck import room  # noqa: E402
+from roomdeck import hooks, room  # noqa: E402
 
 APPROVAL_SCRIPT = "printf ' Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n'; sleep 60"
 
@@ -103,7 +103,7 @@ class RoomTest(unittest.TestCase):
             name = room.open_task("codex", text)
             row = room.sessions()[0]
             target = room.input_target(name, row["id"])
-            self.assertEqual(row["label"], "依頼1")
+            self.assertEqual(row["label"], "Task 1")
             self.assertEqual(room.tmux("show-buffer", "-b", "draft-" + row["id"]).stdout, text)
             room.set_label(name, "quoted '#;")
             self.assertEqual(room.sessions()[0]["label"], "quoted '#;")
@@ -130,56 +130,46 @@ class RoomTest(unittest.TestCase):
             self.assertIn("test client has ended", room.tmux("capture-pane", "-p", "-S", "-", "-t", f"={name}:").stdout)
 
     def test_classify_reads_the_four_states(self):
-        shell = room.open_room("shell", self.home)
-        quick = room.open_room("quick", self.home)
-        asks = room.open_room("asks", self.home)
         idle = room.open_room("idle", self.home)
-        self.assertEqual(wait_for(lambda: room.classify(shell) == "input" and "input"), "input")
-        self.assertEqual(wait_for(lambda: room.classify(quick) == "ended" and "ended"), "ended")
-        self.assertEqual(wait_for(lambda: room.classify(asks) == "approval" and "approval"), "approval")
-        self.assertEqual(room.classify(idle), "unknown")
+        ended = room.open_room("quick", self.home)
+        shell = room.open_room("shell", self.home)
+        hooks.record_event(idle, "claude", "PermissionRequest", {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        self.assertEqual(room.classify(idle), "approval")
+        hooks.record_event(idle, "claude", "PostToolUse", {})
+        self.assertEqual(room.classify(idle), "working")
+        hooks.record_event(idle, "claude", "Stop", {})
+        self.assertEqual(room.classify(idle), "input")
+        self.assertEqual(room.classify(shell), "input")
+        self.assertTrue(wait_for(lambda: room.classify(ended) == "ended"))
 
-    def test_classify_client_screens(self):
-        codex = "› Ask Codex to do anything\n\n  GPT-6-Astra high · Context 80% left\n  ← for agents · ? for shor  ⚠ 2 · f2"
-        agy = "────────────────\n>\n────────────────\n? for shortcuts    auto · Gemini 4 Hydrogen · xhigh"
-        agy_bg = (
-            "────────────────\n>\n────────────────\n"
-            "  ● [21:43:48] task ... running\n"
-            "────────────────\n? for shortcuts    Gemini 4 Neon · high · 1 task(s) · /tasks"
+    def test_classify_from_log_and_hook_states(self):
+        facts = {"dead": False, "command": "codex", "started": "1", "exit": ""}
+        self.assertEqual(
+            room.classify_from("room-1", facts=facts, kind="codex", status={"bound": True, "open_turn": False}, check=False),
+            "input",
         )
-        agy_trust = (
-            "Do you trust the contents of this project?\n"
-            "> Yes, I trust this folder\n  No, exit\n"
-            "  ↑/↓ Navigate · enter Confirm\n    auto · Gemini 4 Neon · high"
+        self.assertEqual(
+            room.classify_from("room-1", facts=facts, kind="codex", status={"bound": True, "open_turn": True}, check=False),
+            "working",
         )
-        grok_idle = (
-            "  ╭──────────────────╮\n  │ ❯                │\n"
-            "  ╰── Grok 4.7 (high) · always-approve ─╯\n  Shift+Tab:mode  │  Ctrl+x:shortcuts"
+        self.assertEqual(
+            room.classify_from(
+                "room-1",
+                facts=facts,
+                kind="claude",
+                status={"bound": True, "open_turn": True, "pending_action": {"kind": "plan_approval", "id": "p1"}},
+                check=False,
+            ),
+            "approval",
         )
-        grok_running = (
-            "   ⠋ Sleep… 7.7s   11s [stop]\n  ╭──────────────────╮\n  │ ❯                │\n"
-            "  ╰── Grok 4.7 (high) · always-approve ─╯\n  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts"
+        self.assertEqual(
+            room.classify_from("room-1", facts=dict(facts, dead=True, exit="127"), kind="codex", status={}, check=False),
+            "failed",
         )
-        grok_trust = "  Do you trust the contents of this directory?\n  Yes, proceed   y\n  No, quit   n\n  Grok Build 1.0.89"
-        facts = {"dead": False, "command": "codex", "started": "", "exit": ""}
-        for screen, kind, expected in (
-            (codex, "shell", "input"),
-            ("• Working (1m 02s • esc to interrupt)\n" + codex, "shell", "working"),
-            (agy, "agy", "input"),
-            (agy_bg, "agy", "working"),
-            (agy_trust, "agy", "approval"),
-            ("────────────────\n>\n────────────────\nesc to cancel    auto · Gemini 4 Hydrogen · xhigh", "agy", "working"),
-            (grok_idle, "grok", "input"),
-            (grok_running, "grok", "working"),
-            (grok_trust, "grok", "approval"),
-            ("unrecognized output", "shell", "unknown"),
-            (codex, "grok", "unknown"),
-            ("Do you want to proceed?\n❯ 1. Yes\n  2. No", "shell", "approval"),
-        ):
-            with self.subTest(kind=kind, expected=expected):
-                self.assertEqual(room.classify_screen(screen, kind, facts), expected)
-        self.assertEqual(room.classify_screen(codex, "shell", dict(facts, started="1", exit="0")), "ended")
-        self.assertEqual(room.classify_screen("", "codex", dict(facts, dead=True, exit="127")), "failed")
+        self.assertEqual(
+            room.classify_from("room-1", facts=dict(facts, started="1", exit="0"), kind="shell", status={}, check=False),
+            "ended",
+        )
 
     def test_close_needs_closing_mark_or_force_and_archives_inbox(self):
         name = room.open_room("idle", self.home)
@@ -205,18 +195,19 @@ class RoomTest(unittest.TestCase):
         fake.assert_not_called()
 
     def test_cli_open_ls_and_close(self):
-        script = str(Path(room.__file__))
+        root = str(Path(room.__file__).resolve().parents[1])
         opened = subprocess.run(
-            [sys.executable, script, "open", "idle", "--dir", self.home, "--detach", "--name", "draft"],
+            [sys.executable, "-m", "roomdeck.room", "open", "idle", "--dir", self.home, "--detach", "--name", "draft"],
+            cwd=root,
             capture_output=True,
             text=True,
         )
         self.assertEqual(opened.returncode, 0, opened.stderr)
         self.assertEqual(opened.stdout.strip().splitlines()[-1], "room-1")
-        listed = subprocess.run([sys.executable, script, "ls"], capture_output=True, text=True)
+        listed = subprocess.run([sys.executable, "-m", "roomdeck.room", "ls"], cwd=root, capture_output=True, text=True)
         self.assertEqual(listed.stdout.split("\t")[0], "room-1")
         self.assertIn("draft", listed.stdout)
-        refused = subprocess.run([sys.executable, script, "close", "room-1"], capture_output=True, text=True)
+        refused = subprocess.run([sys.executable, "-m", "roomdeck.room", "close", "room-1"], cwd=root, capture_output=True, text=True)
         self.assertEqual(refused.returncode, room.EXIT_REFUSED)
 
 

@@ -23,10 +23,40 @@ CURRENT = DATA / "current"
 VERSIONS = DATA / "versions"
 STATE = Path(os.environ.get("ROOMDECK_STATE") or Path.home() / ".local/state/roomdeck").resolve()
 CONTROL = STATE / "web.sock"
-FILES = ("install.py", "launch.sh", "launch.ps1", "roomdeck/__init__.py", "roomdeck/room.py",
-         "roomdeck/server.py", "roomdeck/static/index.html", "roomdeck/static/deck.js",
-         "roomdeck/static/deck.css", "roomdeck/static/themes.js", "roomdeck/static/try.html",
-         "roomdeck/static/tasks.html", "roomdeck/static/tasks.js", "roomdeck/static/tasks.css")
+FILES = (
+    "install.py",
+    "launch.sh",
+    "launch.ps1",
+    "bin/deck-hook",
+    "bin/roomdeck-ask",
+    "roomdeck/__init__.py",
+    "roomdeck/ask_store.py",
+    "roomdeck/chat.py",
+    "roomdeck/hooks.py",
+    "roomdeck/room.py",
+    "roomdeck/server.py",
+    "roomdeck/topics.py",
+    "roomdeck/chatlog/__init__.py",
+    "roomdeck/chatlog/agy.py",
+    "roomdeck/chatlog/claude.py",
+    "roomdeck/chatlog/codex.py",
+    "roomdeck/static/index.html",
+    "roomdeck/static/chat.js",
+    "roomdeck/static/deck.js",
+    "roomdeck/static/deck.css",
+    "roomdeck/static/display.js",
+    "roomdeck/static/room-shared.css",
+    "roomdeck/static/room-ui.js",
+    "roomdeck/static/themes.js",
+    "roomdeck/static/try.html",
+    "roomdeck/static/tasks.html",
+    "roomdeck/static/tasks.js",
+    "roomdeck/static/tasks.css",
+    "skills/roomdeck-talk/SKILL.md",
+    "skills/roomdeck-conductor/SKILL.md",
+    "skills/roomdeck-worker/SKILL.md",
+)
+SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
 
 
 def digest(folder):
@@ -50,6 +80,8 @@ def stage():
             target = folder / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(SOURCE / name, target)
+            if name.startswith("bin/"):
+                os.chmod(target, 0o755)
         if digest(folder) != wanted:
             raise ValueError("source changed during copy")
     except BaseException:
@@ -176,6 +208,27 @@ def stop_candidate(build_id):
                 raise ValueError(result.stderr.strip())
 
 
+def install_skills(home=None):
+    """Copy bundled RoomDeck skills without overwriting existing user files."""
+    if os.environ.get("ROOMDECK_SKIP_SKILLS") == "1":
+        return []
+    base = Path(home) if home is not None else Path.home()
+    roots = [base / ".agents" / "skills"]
+    if (base / ".claude").is_dir():
+        roots.append(base / ".claude" / "skills")
+    installed = []
+    for root in roots:
+        for name in SKILLS:
+            src = SOURCE / "skills" / name / "SKILL.md"
+            dst = root / name / "SKILL.md"
+            if not src.is_file() or dst.exists():
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            installed.append(str(dst))
+    return installed
+
+
 def install(stop):
     old = running()
     if stop:
@@ -195,6 +248,7 @@ def install(stop):
     elif CURRENT.exists():
         raise ValueError(f"User-owned path at {CURRENT}. Move it before installing.")
     folder = stage()
+    install_skills()
     if (old and folder == old[0] and values["ROOMDECK_LAUNCH_KEY"] == old[1]["ROOMDECK_LAUNCH_KEY"]
             and ready(old[1])):
         print(f"RoomDeck already running: {origin(port)}/")

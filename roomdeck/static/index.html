@@ -9,42 +9,104 @@ const params = new URLSearchParams(location.search);
 document.documentElement.classList.toggle('mobile-mode', params.get('mobile') === '1' || matchMedia('(max-width: 699px)').matches);
 document.documentElement.classList.toggle('embed-mode', params.get('embed') === '1');
 </script>
-<link rel="stylesheet" href="static/deck.css?v=4">
+<link rel="stylesheet" href="static/room-shared.css?v=1">
+<link rel="stylesheet" href="static/deck.css?v=5">
 <meta name="theme-color" content="#0e1524">
 </head>
 <body>
 <nav id="task-guide" hidden><a id="task-back" href="static/tasks.html">← Tasks</a><span id="task-hint"></span><button id="task-draft" hidden>Paste request</button></nav>
 <div id="app">
+  <main id="panes"></main>
+</div>
+<div id="side-park" hidden>
   <aside id="side">
-    <section id="usage-sec" class="sec"><div class="sec-title">AGENT STATUS</div><div id="usage"></div></section>
+    <div id="side-top-bar">
+      <div class="mode-switch-toggle" role="group" aria-label="View mode">
+        <button id="mode-all-chat" type="button" data-mode="chat" aria-pressed="true">Deck</button>
+        <button id="mode-all-toggle" type="button" class="toggle-knob" aria-label="Toggle Deck / Terminal"><span class="knob"></span></button>
+        <button id="mode-all-term" type="button" data-mode="term" aria-pressed="false">Terminal</button>
+      </div>
+      <button id="chat-all-toggle" type="button" title="Toggle all rooms" aria-label="Toggle all rooms" hidden></button>
+    </div>
+    <section id="usage-sec" class="sec"><div class="sec-title sec-collapsible" id="usage-toggle" role="button" tabindex="0" aria-expanded="true"><span class="sec-chev">▾</span> Agent Status</div><div id="usage"></div></section>
     <div id="usage-resizer" class="sec-resizer"></div>
     <div id="middle">
-      <div class="sec-title">ROOMS · <a href="static/tasks.html">Tasks / 依頼一覧</a></div>
+      <div class="tabs-bar">
+        <div class="tabs tabs-2" role="tablist">
+          <button role="tab" id="t-room" aria-selected="true" data-v="room" title="Rooms" aria-label="Rooms">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span id="room-badge" class="badge tab-count">0</span>
+          </button>
+          <button role="tab" id="t-remind" aria-selected="false" data-v="remind" title="Remind" aria-label="Remind">
+            <svg class="tab-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span id="remind-badge" class="badge tab-count">0</span>
+          </button>
+        </div>
+        <a id="side-tasks-link" class="side-tasks-link icon-btn" href="static/tasks.html" title="Tasks" aria-label="Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></a>
+        <button id="side-back-room" class="side-back-room icon-btn" type="button" title="Back to room" aria-label="Back to room" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
+        <button id="side-new-room" class="side-new-room icon-btn" type="button" title="New room / Open document" aria-label="New room / Open document"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
       <div class="view" id="v-room"></div>
+      <div class="view" id="v-remind" hidden></div>
     </div>
     <section id="load-sec" class="sec"><div class="sec-title">MACHINE</div><div id="load"></div></section>
-    <section id="view"><span class="view-ctl"><span>Pane</span><button id="fs-down" type="button">−</button><span id="fs-base"></span><button id="fs-up" type="button">＋</button></span><span class="view-ctl"><span>Menu</span><button id="side-fs-down" type="button" title="Smaller menu text">−</button><span id="side-fs-val"></span><button id="side-fs-up" type="button" title="Larger menu text">＋</button></span><button id="sound-toggle" type="button" title="Attention sound"></button><select id="theme-select" aria-label="Theme"></select></section>
+    <section id="view"><button id="sound-toggle" type="button" title="Attention sound"></button><select id="theme-select" aria-label="Theme"></select></section>
   </aside>
-  <div id="side-resizer"></div>
-  <main id="panes"></main>
 </div>
 <dialog id="new-dialog">
   <form method="dialog" id="new-form">
     <label>Client <select name="client"></select></label>
+    <label id="new-perm-label">Permission Mode <select name="permission_mode"></select></label>
     <label>Directory <select name="dir"></select></label>
     <div id="dir-browser" hidden>
       <div id="dir-path"></div>
       <div id="dir-list"></div>
     </div>
     <label>Room Name <input name="name" maxlength="60" autocomplete="off"></label>
+    <div class="new-doc-row">
+      <input id="new-doc-path" type="text" placeholder="Open document (Markdown / HTML)" autocomplete="off">
+      <button type="button" id="new-doc-open" class="icon-btn" title="Open document" aria-label="Open document"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></button>
+    </div>
     <div class="row">
-      <button value="cancel" formnovalidate>Cancel</button>
-      <button value="ok" class="primary">Open</button>
+      <button value="cancel" formnovalidate class="icon-btn" title="Cancel" aria-label="Cancel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button value="ok" class="primary icon-btn" title="Open" aria-label="Open"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
     </div>
     <div id="new-error" class="warn"></div>
   </form>
 </dialog>
-<script src="static/themes.js?v=1"></script>
-<script src="static/deck.js?v=4"></script>
+<dialog id="question-dialog" tabindex="-1">
+  <div class="q-modal-head">
+    <div>
+      <div class="q-modal-meta" id="q-dlg-meta"></div>
+      <h2 class="dlg-title" id="q-dlg-title"></h2>
+    </div>
+    <button type="button" class="q-dlg-x icon-btn" id="q-dlg-close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div class="dlg-sec" id="q-dlg-context-sec" hidden>
+    <div class="dlg-sec-label">Context</div>
+    <div class="dlg-sec-body" id="q-dlg-context"></div>
+  </div>
+  <div class="dlg-sec" id="q-dlg-detail-sec" hidden>
+    <div class="dlg-sec-label">Status</div>
+    <div class="dlg-sec-body ctext" id="q-dlg-detail"></div>
+  </div>
+  <div class="dlg-sec">
+    <div class="dlg-sec-label">Choices</div>
+    <div class="q-choice-list" id="q-dlg-choices"></div>
+    <div class="q-free-row">
+      <input type="text" id="q-dlg-free" class="dock-free-input" placeholder="Other (type your reply)...">
+      <button type="button" class="primary icon-btn" id="q-dlg-free-send" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </div>
+  </div>
+  <div class="dlg-actions">
+    <button type="button" id="q-dlg-later" class="icon-btn" title="Later" aria-label="Later"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></button>
+    <button type="button" id="q-dlg-room" class="icon-btn" title="Open in room" aria-label="Open in room" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+  </div>
+</dialog>
+<script src="static/themes.js?v=2"></script>
+<script src="static/display.js?v=1"></script>
+<script src="static/room-ui.js?v=1"></script>
+<script src="static/chat.js?v=1"></script>
+<script src="static/deck.js?v=5"></script>
 </body>
 </html>

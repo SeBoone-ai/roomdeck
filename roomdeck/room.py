@@ -16,11 +16,14 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import hooks
+
 MAIN = "main"
+CONDUCTOR = "conductor"
 WATCH = "watch"
-FIXED = (MAIN, WATCH)
+FIXED = (MAIN, CONDUCTOR, WATCH)
 WORK = tuple(f"room-{n}" for n in range(1, 100))
-ROOM_RE = re.compile(r"^(main|watch|room-[1-9][0-9]?)$")
+ROOM_RE = re.compile(r"^(main|conductor|watch|room-[1-9][0-9]?)$")
 SESSION_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 NAME_MAX = 60
 SUMMARY_MAX = 40
@@ -61,14 +64,40 @@ exec "${SHELL:-bash}" """.strip()
 
 FIELD_SEP = "\x1f"
 EXIT_INVALID, EXIT_REFUSED, EXIT_UNAVAILABLE, EXIT_TMUX = 2, 3, 4, 5
+SESSION_REF_FORMAT = "#{session_id}:#{pane_id}:#{@roomdeck_agent_started}"
+SESSION_REF_RE = re.compile(r"^\$\d+:%\d+:(\d+)?$")
 
-NUMBERED_RE = re.compile(r"^\s*(?:[❯›>]\s*)?\d\.\s")
-POINTED_RE = re.compile(r"^\s*[❯›>]\s*\d\.\s")
-TRUST_HEADER_RE = re.compile(r"Do you trust the contents of this (?:directory|project)\?")
-TRUST_CHOICE_RE = re.compile(r"\b(?:Yes, proceed|Yes, I trust this folder)\b")
-ARROW_CONFIRM_RE = re.compile(r"↑/↓\s+Navigate\s*·\s*enter\s+Confirm")
-ARROW_SELECTED_RE = re.compile(r"^\s*[❯›>]\s+\S")
-APPROVAL_BOTTOM_LINES = 12
+_TUI_CLI_NAMES = {"codex", "claude", "agy", "grok"}
+CLI_INPUT_PROFILES = {
+    "codex": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
+    "claude": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
+    "agy": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
+    "grok": {"settle_s": 0.04, "paste_settle_s": 0.15, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
+}
+_DEFAULT_INPUT_PROFILE = {"settle_s": 0.1, "paste_settle_s": 0.2, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.3}
+PERMISSION_MODES = {
+    "claude": {
+        "default": (),
+        "acceptEdits": ("--permission-mode", "acceptEdits"),
+        "plan": ("--permission-mode", "plan"),
+        "auto": ("--permission-mode", "auto"),
+        "bypassPermissions": ("--permission-mode", "bypassPermissions"),
+        "dontAsk": ("--permission-mode", "dontAsk"),
+        "manual": ("--permission-mode", "manual"),
+    },
+    "codex": {
+        "default": (),
+        "workspace-write": ("-s", "workspace-write", "-a", "on-request"),
+        "read-only": ("-s", "read-only", "-a", "on-request"),
+        "danger-full-access": ("-s", "danger-full-access", "-a", "never"),
+    },
+    "agy": {
+        "default": (),
+        "auto": ("--mode", "auto"),
+        "accept-edits": ("--mode", "accept-edits"),
+        "plan": ("--mode", "plan"),
+    },
+}
 
 
 class RoomError(Exception):
@@ -229,11 +258,22 @@ def caller_session():
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def open_room(client, directory=None, name="", role=None):
+def permission_mode_args(client, permission_mode):
+    """Return validated CLI flags for the requested launch permission mode."""
+    if not permission_mode:
+        return []
+    base = base_client(client)
+    table = PERMISSION_MODES.get(base)
+    if not table or permission_mode not in table:
+        raise RoomError(f"unsupported permission_mode {permission_mode!r} for {client!r}", EXIT_INVALID)
+    return list(table[permission_mode])
+
+
+def open_room(client, directory=None, name="", role=None, *, permission_mode=None):
     table = clients()
     if client not in table:
         raise RoomError(f"unknown client: {client!r}", EXIT_INVALID)
-    return _open_room(client, table[client], directory, name, role)
+    return _open_room(client, table[client], directory, name, role, permission_mode=permission_mode)
 
 
 DRAFT_CLIENTS = ("codex", "claude")
@@ -266,15 +306,25 @@ def open_first_shell():
     return _open_room("shell", [], None, "", "main")
 
 
-def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None):
+def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None, permission_mode=None):
     directory = check_dir(directory or str(Path.home()))
     label = clean_label(name)
-    candidates = {"main": (MAIN,), "watch": (WATCH,)}.get(role, WORK)
+    candidates = {"main": (MAIN,), "conductor": (CONDUCTOR,), "watch": (WATCH,)}.get(role, WORK)
     identity = identity or uuid.uuid4().hex
     parent = caller_session()
-    launch = ["bash", "-c", WRAPPER, "_", directory, "task" if keep_output else "terminal", client_path(), *argv]
-    command = ["--", shlex.join(launch) + " "] if argv else []
+    base = base_client(client)
+    extra = []
+    if base == "claude":
+        extra.extend(["--settings", str(hooks.claude_settings_path(role=role))])
+    elif base == "codex":
+        extra.extend(hooks.codex_hook_args())
+    perm_args = permission_mode_args(client, permission_mode)
+    full_argv = [*argv, *extra, *perm_args] if argv else []
+    launch = ["bash", "-c", WRAPPER, "_", directory, "task" if keep_output else "terminal", client_path(), *full_argv]
+    command = ["--", shlex.join(launch) + " "] if full_argv else []
     for room in candidates:
+        hooks.clear_hook(room)
+        hooks.clear_session(room)
         result = tmux(
             "new-session",
             "-d",
@@ -289,6 +339,10 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
             "-e",
             f"COCKPIT_KIND={client}",
             "-e",
+            f"ROOMDECK_ROOM={room}",
+            "-e",
+            f"ROOMDECK_HOOK_DIR={hooks.hooks_dir()}",
+            "-e",
             f"PATH={client_path()}",
             "-e",
             f"ROOMDECK_ID={identity}",
@@ -297,7 +351,7 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
         if result.returncode == 0:
             tmux("set-option", "-t", f"={room}:", "@room_parent", parent)
             try:
-                set_label(room, label or (f"依頼{room.removeprefix('room-')}" if keep_output else ""))
+                set_label(room, label or (f"Task {room.removeprefix('room-')}" if keep_output else ""))
                 if draft is not None:
                     result = tmux("load-buffer", "-b", "draft-" + identity, "-", input_text=draft)
                     if result.returncode:
@@ -309,7 +363,7 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
             return room
         if "duplicate session" not in result.stderr:
             raise RoomError(result.stderr.strip() or "tmux new-session failed", EXIT_TMUX)
-    raise RoomError(f"{candidates[0]} is already open" if role in ("main", "watch") else "No free room. Close a task from the task list.", EXIT_UNAVAILABLE)
+    raise RoomError(f"{candidates[0]} is already open" if role in FIXED else "No free room. Close a task from the task list.", EXIT_UNAVAILABLE)
 
 
 def pane_facts(session):
@@ -327,95 +381,83 @@ def pane_facts(session):
     return {"dead": dead == "1", "command": command, "started": started, "exit": code or (dead_status if dead == "1" else "")}
 
 
-def waiting_for_approval(screen):
-    lines = [line for line in screen.splitlines() if line.strip()][-APPROVAL_BOTTOM_LINES:]
-    if any(POINTED_RE.match(line) for line in lines) and sum(bool(NUMBERED_RE.match(line)) for line in lines) >= 2:
-        return True
-    if any(TRUST_HEADER_RE.search(line) for line in lines) and any(TRUST_CHOICE_RE.search(line) for line in lines):
-        return True
-    if any(ARROW_CONFIRM_RE.search(line) for line in lines) and any(ARROW_SELECTED_RE.match(line) for line in lines):
-        return True
-    return False
-
-
 def base_client(kind):
-    head = (kind or "").split("-", 1)[0]
-    return head if head in {"codex", "agy", "claude", "grok"} else kind
+    if not isinstance(kind, str):
+        return ""
+    text = kind.strip()
+    head = text.split("-", 1)[0]
+    return head if head in {"codex", "agy", "claude", "grok"} else text
 
 
-def classify_client(screen, kind, command=""):
-    if kind == "shell" and command in {"codex", "agy", "claude", "grok"}:
-        kind = command
-    kind = base_client(kind)
-    lines = screen.rstrip().splitlines()
-    footer = "\n".join(lines[-5:])
-    if kind == "codex":
-        if "tab to queue message" in footer or any(
-            re.match(r"^\s*• .+\([^\n]*esc to interrupt\)", line) for line in lines[-12:]
-        ):
-            return "running"
-        if (
-            "← for agents" in footer
-            and any(re.match(r"^\s*\S+ .*Context \d+% left", line, re.I) for line in lines[-5:])
-            and any(re.match(r"^\s*› ", line) for line in lines[-8:])
-        ):
-            return "waiting"
-    if kind == "agy":
-        if re.search(r"^\s*esc to cancel\b[^\n]*\bGemini ", footer, re.M):
-            return "running"
-        if lines and re.search(r"\bGemini\b", lines[-1]):
-            if re.search(r"\b[1-9]\d*\s+task\(s\)(?=\s|$)", lines[-1]) or any(
-                re.match(r"^\s*●\s+\[\d\d:\d\d:\d\d\].*\brunning\b", line) for line in lines[-6:-1]
-            ):
-                return "running"
-            if any(re.search(r"↑/↓\s+Navigate\s*·\s*enter\s+Confirm", line) for line in lines[-6:-1]):
-                return "waiting"
-            if len(lines) >= 4 and re.fullmatch(r"\s*─+\s*", lines[-2]):
-                for idx in range(len(lines) - 3, max(0, len(lines) - 9), -1):
-                    if re.match(r"^\s*>(?:\s|$)", lines[idx]) and re.fullmatch(r"\s*─+\s*", lines[idx - 1]):
-                        return "waiting"
-    if kind == "grok":
-        if re.search(r"^\s*╰─.*\bGrok\b.*─╯\s*$", footer, re.M):
-            if "Ctrl+c:cancel" in footer or any(re.search(r"\[stop\]\s*$", line) for line in lines[-8:]):
-                return "running"
-            if any(re.match(r"^\s*│\s*❯(?:\s|│|$)", line) for line in lines[-8:]):
-                return "waiting"
-        if "Grok Build" in footer and any("Do you trust the contents of this directory?" in line for line in lines[-12:]):
-            return "waiting"
-    if kind == "claude":
-        if "esc to interrupt" in footer or any(re.match(r"^\s*\S\s\S+…\s\(", line) for line in lines[-12:]):
-            return "running"
-        if re.search(r"Do you want to proceed\?|Esc to cancel", footer):
-            return "waiting"
-        if re.search(r"bypass permissions|shift\+tab to cycle|\? for shortcuts", footer) and any(
-            re.match(r"^\s*❯", line) for line in lines[-8:]
-        ):
-            return "waiting"
-    return "unknown"
+def effective_client(session):
+    """Resolve the active CLI client, checking the running pane command for shell rooms."""
+    try:
+        kind = base_client(kind_of(session))
+    except Exception:
+        return ""
+    if not isinstance(kind, str):
+        return ""
+    if kind in _TUI_CLI_NAMES:
+        return kind
+    if kind in ("", "shell"):
+        try:
+            cmd = base_client(pane_facts(session).get("command", ""))
+        except Exception:
+            cmd = ""
+        if isinstance(cmd, str) and cmd in _TUI_CLI_NAMES:
+            return cmd
+    return kind
 
 
-def classify_screen(screen, kind, facts):
+def input_profile(client):
+    return CLI_INPUT_PROFILES.get(base_client(client), _DEFAULT_INPUT_PROFILE)
+
+
+def should_paste_text(text):
+    """True when text needs paste-buffer instead of tmux send-keys -l."""
+    return "\n" in text or "\r" in text or text.endswith(";") or len(text) > 200
+
+
+def session_ref(room):
+    result = tmux("display-message", "-p", "-t", f"={check_session(room)}:", SESSION_REF_FORMAT)
+    ref = result.stdout.strip()
+    return ref if result.returncode == 0 and SESSION_REF_RE.fullmatch(ref) else ""
+
+
+def classify_from(session, *, facts=None, kind=None, status=None, pane_count=1, check=True):
+    """Classify a room's state using tmux pane facts, transcript logs, and hook events."""
+    from . import chat
+    if check:
+        check_session(session)
+    if pane_count > 1:
+        return "unknown"
+    facts = facts if facts is not None else pane_facts(session)
     if facts["dead"] or (facts["started"] and facts["exit"] != ""):
         return "failed" if facts["exit"] not in ("", "0") else "ended"
-    if waiting_for_approval(screen):
+    kind = kind if kind is not None else kind_of(session)
+    status = status if status is not None else chat.room_status(session)
+    open_turn = status.get("open_turn") if status.get("bound") else None
+    approval = hooks.effective_approval(session, status.get("log_mtime"), open_turn)
+    pending = status.get("pending_action")
+    if approval or (isinstance(pending, dict) and pending.get("kind") == "plan_approval"):
         return "approval"
-    state = classify_client(screen, kind, facts["command"])
-    if state == "running":
-        return "working"
-    if state == "waiting":
+    if isinstance(pending, dict) and pending.get("kind") == "question":
         return "input"
+    if status.get("bound"):
+        return "working" if status.get("open_turn") else "input"
+    hook = hooks.read_hook(session)
+    if hook and hook.get("status") in ("approval", "working", "input"):
+        return hook["status"]
     if kind == "shell" and facts["command"] in SHELLS:
+        return "input"
+    if (base_client(kind) in _TUI_CLI_NAMES and facts["started"]) or base_client(facts["command"]) in _TUI_CLI_NAMES:
         return "input"
     return "unknown"
 
 
 def classify(session):
-    check_session(session)
-    facts = pane_facts(session)
-    screen = tmux("capture-pane", "-p", "-t", f"={session}:")
-    if screen.returncode:
-        raise RoomError(screen.stderr.strip() or "capture-pane failed", EXIT_TMUX)
-    return classify_screen(screen.stdout, kind_of(session), facts)
+    """Classify a room's state using tmux pane facts, transcript logs, and hook events."""
+    return classify_from(session)
 
 
 def close_room(room, force=False, identity=None):
@@ -438,6 +480,8 @@ def close_room(room, force=False, identity=None):
 
     if identity:
         tmux("delete-buffer", "-b", "draft-" + identity)
+    hooks.clear_hook(room)
+    hooks.clear_session(room)
 
 
 def mark_closed(room=None, clear=False):

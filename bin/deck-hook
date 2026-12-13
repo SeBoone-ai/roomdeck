@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""CLI hook receiver for roomdeck: records PermissionRequest/Stop/Tool events."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from roomdeck import hooks  # noqa: E402
+
+
+def main():
+    cli = sys.argv[1] if len(sys.argv) > 1 else ""
+    event = sys.argv[2] if len(sys.argv) > 2 else ""
+    room_name = os.environ.get("ROOMDECK_ROOM", "").strip()
+    if not room_name or not event:
+        return 0
+    raw = ""
+    if not sys.stdin.isatty():
+        try:
+            raw = sys.stdin.read()
+        except OSError:
+            raw = ""
+    payload = {}
+    if raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                payload = parsed
+        except ValueError:
+            payload = {}
+    hooks.record_event(room_name, cli, event, payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
