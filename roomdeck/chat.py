@@ -740,3 +740,62 @@ def with_image_urls(session, conv, events):
             continue
         out.append(dict(event, name=real.name, src=f"api/chat/image?room={quote(session)}&path={quote(event['path'], safe='')}"))
     return out
+
+
+_SYNTHETIC_EVENTS = {}
+_SYNTHETIC_SEQ = 0
+_SYNTHETIC_LOCK = threading.Lock()
+_AGY_RULE_RE = re.compile(r"^[─━\-]{4,}$")
+
+
+def push_synthetic_event(session, event):
+    """Append a synthetic chat event (e.g., agy local !shell output) for a room and return its sequence id."""
+    global _SYNTHETIC_SEQ
+    with _SYNTHETIC_LOCK:
+        _SYNTHETIC_SEQ += 1
+        seq = _SYNTHETIC_SEQ
+        buf = _SYNTHETIC_EVENTS.setdefault(session, deque(maxlen=50))
+        buf.append((seq, dict(event)))
+        return seq
+
+
+def read_synthetic_events(session, since=0):
+    """Return synthetic events for `session` with seq > `since`, along with the latest seq."""
+    with _SYNTHETIC_LOCK:
+        buf = _SYNTHETIC_EVENTS.get(session)
+        if not buf:
+            return [], since
+        events = [dict(ev) for seq, ev in buf if seq > since]
+        latest = buf[-1][0]
+        return events, max(since, latest)
+
+
+def extract_agy_bang_output(pane_text, cmd):
+    """Extract output lines for the most recent `● ! <cmd>` block in an agy pane."""
+    lines = (pane_text or "").splitlines()
+    cmd_norm = " ".join((cmd or "").strip().split())
+    match_idx = -1
+    for i in range(len(lines) - 1, -1, -1):
+        stripped = lines[i].strip()
+        if stripped.startswith("● !"):
+            body = " ".join(stripped[3:].strip().split())
+            if not cmd_norm or body == cmd_norm:
+                match_idx = i
+                break
+    if match_idx < 0:
+        return False, ""
+    out_lines = []
+    done = False
+    for line in lines[match_idx + 1:]:
+        s = line.strip()
+        if _AGY_RULE_RE.match(s) or s == ">":
+            done = True
+            break
+        if s.startswith("● "):
+            done = True
+            break
+        if s.startswith("⎿"):
+            out_lines.append(s[1:].lstrip())
+        elif out_lines and s:
+            out_lines.append(line.rstrip())
+    return done, "\n".join(out_lines).strip()

@@ -485,6 +485,35 @@ def read_gate(session, *, pre_enter=False, allow_ask=False):
     return state
 
 
+def _capture_agy_bang_output(session, cmd, call_id, at_iso):
+    """Poll agy tmux pane briefly for local !cmd output and emit a synthetic chat result."""
+    deadline = time.monotonic() + 10.0
+    out_text = ""
+    while time.monotonic() < deadline:
+        time.sleep(0.15)
+        try:
+            res = room.tmux("capture-pane", "-t", f"={session}:", "-p", "-S", "-80")
+        except Exception:
+            break
+        if res.returncode != 0:
+            break
+        done, extracted = chat.extract_agy_bang_output(res.stdout, cmd)
+        if extracted:
+            out_text = extracted
+        if done:
+            break
+    chat.push_synthetic_event(session, {
+        "at": at_iso,
+        "kind": "result",
+        "id": call_id,
+        "name": "!",
+        "status": "ok",
+        "text": out_text,
+        "truncated": False,
+        "exit": None,
+    })
+
+
 def submit_text(session, text, *, target=None, check_guard=True, allow_ask=False):
     """Send text and submit with per-room lock, pre-send readGate, and pre-Enter re-check."""
     dest = target if target is not None else session
@@ -496,14 +525,42 @@ def submit_text(session, text, *, target=None, check_guard=True, allow_ask=False
             time.sleep(0.15 - elapsed)
         if check_guard:
             read_gate(session, pre_enter=False, **({"allow_ask": True} if allow_ask else {}))
-        profile = room.input_profile(room.effective_client(session))
-        send_text(dest, text, paste=room.should_paste_text(text))
+        client = room.effective_client(session)
+        profile = room.input_profile(client)
+        is_bang = isinstance(text, str) and text.startswith("!")
+        if is_bang:
+            send_text(dest, "!", paste=False)
+            if len(text) > 1:
+                time.sleep(0.08)
+                send_text(dest, text[1:], paste=room.should_paste_text(text[1:]))
+        else:
+            send_text(dest, text, paste=room.should_paste_text(text))
         settle = profile["paste_settle_s"] if room.should_paste_text(text) else profile["settle_s"]
+        if is_bang:
+            settle = max(settle, 0.15)
         if settle > 0:
             time.sleep(settle)
         if check_guard:
             read_gate(session, pre_enter=True, **({"allow_ask": True} if allow_ask else {}))
         send_keys(dest, [profile["submit_key"]])
+        if is_bang and client == "agy":
+            cmd = text[1:].strip()
+            at_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            call_id = f"agy-bang-{uuid.uuid4().hex[:8]}"
+            chat.push_synthetic_event(session, {"at": at_iso, "kind": "user", "text": text})
+            chat.push_synthetic_event(session, {
+                "at": at_iso,
+                "kind": "tool",
+                "id": call_id,
+                "name": "!",
+                "summary": cmd[:160],
+                "args": {"command": cmd[:600]},
+            })
+            threading.Thread(
+                target=_capture_agy_bang_output,
+                args=(session, cmd, call_id, at_iso),
+                daemon=True,
+            ).start()
 
 
 def _async_question_reply(action, choice):
@@ -1091,6 +1148,7 @@ class Handler(BaseHTTPRequestHandler):
         tail, unbound_sent, last_ping, next_bind = None, False, time.monotonic(), 0.0
         last_action_id = None
         last_meta = None
+        synthetic_cursor = 0
         try:
             while not self._client_gone():
                 now = time.monotonic()
@@ -1119,15 +1177,18 @@ class Handler(BaseHTTPRequestHandler):
                             last_meta = json.dumps(meta, sort_keys=True)
                             self._event({"room": session, "conv": conv, "cli": fresh.cli, "openTurn": fresh.open_turn,
                                          "pendingAction": action, "reset": since == 0, **meta}, "bound")
-                            self._chat_events(session, tail, events[-chat.BACKLOG:] if since == 0 else events)
+                            syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor)
+                            combined = (events[-chat.BACKLOG:] if since == 0 else events) + syn_events
+                            self._chat_events(session, tail, combined)
                             last_ping = time.monotonic()
                 elif tail is not None:
                     events = tail.read()
+                    syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor)
                     if events is None:
                         tail, next_bind = None, 0.0
                         last_meta = None
-                    elif events:
-                        self._chat_events(session, tail, events)
+                    elif events or syn_events:
+                        self._chat_events(session, tail, events + syn_events)
                         last_meta = json.dumps(self._chat_meta(tail), sort_keys=True)
                         last_ping = time.monotonic()
                     if tail is not None:

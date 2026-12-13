@@ -6,6 +6,12 @@ import re
 from . import ARG_MAX, RESULT_MAX, TEXT_MAX, attach_action_meta, build_ask_history_event, clip, context_usage_dict, extract_pending_action, images_from_text, summary_from_dict
 
 OAI_MEM_CITATION_RE = re.compile(r"\s*<oai-mem-citation>.*?</oai-mem-citation>\s*", re.S)
+USER_SHELL_CMD_RE = re.compile(
+    r"\A\s*<user_shell_command>\s*<command>\s*(.*?)\s*</command>\s*<result>\s*(.*?)\s*</result>\s*</user_shell_command>\s*\Z",
+    re.S,
+)
+EXIT_CODE_RE = re.compile(r"^Exit code:\s*(-?\d+)\s*$", re.M)
+OUTPUT_SECTION_RE = re.compile(r"(?:^|\n)Output:\n?(.*)\Z", re.S)
 SUMMARY_KEYS = ("command", "cmd", "path", "file_path", "query", "url", "prompt")
 
 
@@ -125,6 +131,29 @@ class Parser:
         if not cleaned:
             return []
         if role == "user":
+            shell_match = USER_SHELL_CMD_RE.match(cleaned)
+            if shell_match:
+                cmd = shell_match.group(1).strip()
+                res_body = shell_match.group(2).strip()
+                exit_m = EXIT_CODE_RE.search(res_body)
+                exit_code = int(exit_m.group(1)) if exit_m else None
+                out_m = OUTPUT_SECTION_RE.search(res_body)
+                out_text = (out_m.group(1) if out_m else res_body).strip()
+                clipped_out, cut = clip(out_text, RESULT_MAX)
+                call_id = str(payload.get("id") or f"bang-{base.get('at') or ''}")
+                self.open_turn = False
+                self.pending_asks.clear()
+                self.pending_action = None
+                self.last_assistant_text = ""
+                return [
+                    dict(base, kind="user", text=f"!{cmd}" if cmd else "!"),
+                    dict(base, kind="tool", id=call_id, name="!", summary=clip(cmd, 160)[0], args={"command": clip(cmd, ARG_MAX)[0]}),
+                    dict(
+                        base, kind="result", id=call_id, name="!",
+                        status=("error" if exit_code not in (None, 0) else "ok"),
+                        text=clipped_out, truncated=cut, exit=exit_code,
+                    ),
+                ]
             self.open_turn = True
             self.pending_asks.clear()
             self.pending_action = None

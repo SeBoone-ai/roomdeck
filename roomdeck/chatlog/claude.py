@@ -8,6 +8,9 @@ from . import ARG_MAX, RESULT_MAX, TEXT_MAX, attach_action_meta, build_ask_histo
 TASK_NOTIFICATION_RE = re.compile(r"\A\s*<task-notification\b")
 INTERRUPTED_RE = re.compile(r"\[Request interrupted by user\b")
 LOCAL_CMD_STDOUT_RE = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.S)
+BASH_INPUT_RE = re.compile(r"\A\s*<bash-input>(.*?)</bash-input>\s*\Z", re.S)
+BASH_STDOUT_RE = re.compile(r"<bash-stdout>(.*?)</bash-stdout>", re.S)
+BASH_STDERR_RE = re.compile(r"<bash-stderr>(.*?)</bash-stderr>", re.S)
 SUMMARY_KEYS = ("description", "command", "file_path", "path", "pattern", "query", "url", "prompt")
 
 
@@ -37,6 +40,8 @@ class Parser:
         self.permission_mode = ""
         self.picker_seq = 0
         self.context_usage = None
+        self._bash_seq = 0
+        self._active_bash_id = None
 
     def feed(self, record):
         if not isinstance(record, dict):
@@ -99,6 +104,35 @@ class Parser:
             self.pending_action = None
             self.last_assistant_text = ""
             events.append(dict(base, kind="status", status="interrupted", text="中断しました"))
+            return events
+        bash_in = BASH_INPUT_RE.match(raw_text)
+        if bash_in:
+            cmd = bash_in.group(1).strip()
+            self._bash_seq += 1
+            call_id = f"bash-{self._bash_seq}"
+            self._active_bash_id = call_id
+            self.open_turn = False
+            self.pending_asks.clear()
+            self.pending_action = None
+            self.last_assistant_text = ""
+            events.append(dict(base, kind="user", text=f"!{cmd}" if cmd else "!"))
+            events.append(dict(
+                base, kind="tool", id=call_id, name="!",
+                summary=clip(cmd, 160)[0], args={"command": clip(cmd, ARG_MAX)[0]},
+            ))
+            return events
+        if BASH_STDOUT_RE.search(raw_text) or BASH_STDERR_RE.search(raw_text):
+            m_out = BASH_STDOUT_RE.search(raw_text)
+            m_err = BASH_STDERR_RE.search(raw_text)
+            stdout = (m_out.group(1) if m_out else "").strip()
+            stderr = (m_err.group(1) if m_err else "").strip()
+            combined = f"{stdout}\n[stderr]\n{stderr}" if (stdout and stderr) else (stdout or stderr)
+            text, cut = clip(combined, RESULT_MAX)
+            status = "error" if stderr and not stdout else "ok"
+            call_id = self._active_bash_id
+            self._active_bash_id = None
+            self.open_turn = False
+            events.append(dict(base, kind="result", id=call_id, name="!", status=status, text=text, truncated=cut, exit=None))
             return events
         self.open_turn = True
         self.pending_asks.clear()

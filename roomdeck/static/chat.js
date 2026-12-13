@@ -383,7 +383,7 @@ class ChatView {
   async submit() {
     const raw = this.input.value.trim();
     if (!raw || !this.room) return;
-    const text = this.planMode && !raw.startsWith('/') ? `/plan ${raw}` : raw;
+    const text = this.planMode && !raw.startsWith('/') && !raw.startsWith('!') ? `/plan ${raw}` : raw;
     this.hideSlashMenu();
     this.hideComposerPopup();
     if (this.shouldDeferFollowup()) {
