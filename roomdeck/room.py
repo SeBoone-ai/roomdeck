@@ -153,6 +153,10 @@ def tmux(*args, input_text=None):
     return subprocess.run([*base, *args], capture_output=True, text=True, input=input_text, env=env, timeout=10)
 
 
+def is_room(name):
+    return bool(ROOM_RE.match(name or ""))
+
+
 def check_room(room):
     if not ROOM_RE.match(room or ""):
         raise RoomError(f"invalid room name: {room!r}", EXIT_INVALID)
