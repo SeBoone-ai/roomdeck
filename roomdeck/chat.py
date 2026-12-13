@@ -743,59 +743,155 @@ def with_image_urls(session, conv, events):
 
 
 _SYNTHETIC_EVENTS = {}
-_SYNTHETIC_SEQ = 0
 _SYNTHETIC_LOCK = threading.Lock()
 _AGY_RULE_RE = re.compile(r"^[─━\-]{4,}$")
+_BANG_SAFE_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+BANG_OUTPUT_MAX = 8192
+BANG_SIDECAR_MAX = 400
 
 
-def push_synthetic_event(session, event):
-    """Append a synthetic chat event (e.g., agy local !shell output) for a room and return its sequence id."""
-    global _SYNTHETIC_SEQ
+def _bang_log_path(session, conv=None):
+    key = conv if isinstance(conv, str) and conv.strip() else f"room-{session}"
+    safe = _BANG_SAFE_RE.sub("_", key.strip())[:120] or "default"
+    return room.state_dir() / "bang-logs" / f"{safe}.jsonl"
+
+
+def _load_bang_log(path):
+    records = []
+    if not path.is_file():
+        return records
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return records
+    for idx, raw in enumerate(lines, start=1):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("event"), dict):
+            seq = obj.get("seq")
+            records.append((int(seq) if isinstance(seq, int) else idx, dict(obj["event"])))
+    return records
+
+
+def push_synthetic_event(session, event, *, conv=None):
+    """Persist and buffer a synthetic chat event (e.g., agy local !shell output) and return its sequence id."""
+    path = _bang_log_path(session, conv=conv)
     with _SYNTHETIC_LOCK:
-        _SYNTHETIC_SEQ += 1
-        seq = _SYNTHETIC_SEQ
-        buf = _SYNTHETIC_EVENTS.setdefault(session, deque(maxlen=50))
-        buf.append((seq, dict(event)))
+        records = _load_bang_log(path)
+        seq = (records[-1][0] + 1) if records else 1
+        ev = dict(event)
+        records.append((seq, ev))
+        if len(records) > BANG_SIDECAR_MAX:
+            records = records[-BANG_SIDECAR_MAX:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"seq": seq, "event": ev}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        _SYNTHETIC_EVENTS[str(path)] = deque(records, maxlen=BANG_SIDECAR_MAX)
         return seq
 
 
-def read_synthetic_events(session, since=0):
-    """Return synthetic events for `session` with seq > `since`, along with the latest seq."""
+def read_synthetic_events(session, since=0, *, conv=None):
+    """Return persisted synthetic events for `session`/`conv` with seq > `since`, plus latest seq."""
+    path = _bang_log_path(session, conv=conv)
     with _SYNTHETIC_LOCK:
-        buf = _SYNTHETIC_EVENTS.get(session)
-        if not buf:
+        records = _load_bang_log(path)
+        if not records:
+            cached = _SYNTHETIC_EVENTS.get(str(path))
+            records = list(cached) if cached else []
+        else:
+            _SYNTHETIC_EVENTS[str(path)] = deque(records, maxlen=BANG_SIDECAR_MAX)
+        if not records:
             return [], since
-        events = [dict(ev) for seq, ev in buf if seq > since]
-        latest = buf[-1][0]
+        events = [dict(ev) for seq, ev in records if seq > since]
+        latest = records[-1][0]
         return events, max(since, latest)
 
 
-def extract_agy_bang_output(pane_text, cmd):
-    """Extract output lines for the most recent `● ! <cmd>` block in an agy pane."""
+def merge_events_chronologically(base_events, syn_events):
+    """Merge transcript events with persisted synthetic events in chronological order."""
+    if not syn_events:
+        return list(base_events)
+    if not base_events:
+        return list(syn_events)
+    from .chatlog import parse_iso_timestamp
+    tagged = []
+    last_ts = 0.0
+    for idx, ev in enumerate(base_events):
+        ts = parse_iso_timestamp(ev.get("at"))
+        if ts is None:
+            ts = last_ts
+        else:
+            last_ts = ts
+        tagged.append((ts, 0, idx, ev))
+    for idx, ev in enumerate(syn_events):
+        ts = parse_iso_timestamp(ev.get("at"))
+        if ts is None:
+            ts = last_ts
+        tagged.append((ts, 1, idx, ev))
+    tagged.sort(key=lambda item: (item[0], item[1], item[2]))
+    return [item[3] for item in tagged]
+
+
+def extract_agy_bang_result(pane_text, cmd):
+    """Extract (done, output, truncated) for the most recent `● ! <cmd>` block in an agy pane."""
     lines = (pane_text or "").splitlines()
     cmd_norm = " ".join((cmd or "").strip().split())
-    match_idx = -1
+    match_end = -1
     for i in range(len(lines) - 1, -1, -1):
         stripped = lines[i].strip()
-        if stripped.startswith("● !"):
-            body = " ".join(stripped[3:].strip().split())
-            if not cmd_norm or body == cmd_norm:
-                match_idx = i
+        if not stripped.startswith("● !"):
+            continue
+        cmd_parts = [stripped[3:].strip()]
+        j = i + 1
+        while j < len(lines):
+            nxt = lines[j].strip()
+            if (
+                not nxt
+                or nxt.startswith("⎿")
+                or nxt.startswith("● ")
+                or _AGY_RULE_RE.match(nxt)
+                or nxt in (">", "❯", "›")
+                or nxt.startswith(("> ", "❯ ", "› "))
+            ):
                 break
-    if match_idx < 0:
-        return False, ""
+            cmd_parts.append(nxt)
+            j += 1
+        body = " ".join(" ".join(cmd_parts).split())
+        if not cmd_norm or body == cmd_norm:
+            match_end = j
+            break
+    if match_end < 0:
+        return False, "", False
     out_lines = []
     done = False
-    for line in lines[match_idx + 1:]:
+    for line in lines[match_end:]:
         s = line.strip()
-        if _AGY_RULE_RE.match(s) or s == ">":
-            done = True
-            break
-        if s.startswith("● "):
+        if (
+            _AGY_RULE_RE.match(s)
+            or s in (">", "❯", "›")
+            or s.startswith(("> ", "❯ ", "› ", "● "))
+        ):
             done = True
             break
         if s.startswith("⎿"):
             out_lines.append(s[1:].lstrip())
-        elif out_lines and s:
-            out_lines.append(line.rstrip())
-    return done, "\n".join(out_lines).strip()
+        elif out_lines:
+            out_lines.append("" if not s else line.rstrip())
+    text = "\n".join(out_lines).strip("\n")
+    if len(text) > BANG_OUTPUT_MAX:
+        return done, text[:BANG_OUTPUT_MAX] + "\n…(truncated)", True
+    return done, text, False
+
+
+def extract_agy_bang_output(pane_text, cmd):
+    """Extract (done, output) for the most recent `● ! <cmd>` block in an agy pane."""
+    done, text, _ = extract_agy_bang_result(pane_text, cmd)
+    return done, text

@@ -1454,6 +1454,12 @@ class ChatView {
       const group = item.closest('.tool-group');
       if (group) groups.add(group);
     }
+    for (const item of this.log.querySelectorAll('details.blk.bang-blk.st-run')) {
+      item.classList.remove('st-run', 'st-ng');
+      item.classList.add('st-ok');
+      const st = item.querySelector(':scope > summary .st');
+      if (st) st.replaceChildren(chatIcon('ok'));
+    }
     for (const group of groups) this.updateToolGroup(group);
   }
 
@@ -1585,27 +1591,41 @@ class ChatView {
       group.querySelector(':scope > .body').append(d);
       this.updateToolGroup(group);
     } else if (ev.kind === 'tool') {
-      const group = this.ensureToolGroup(body);
+      const isBang = ev.name === '!';
       const code = document.createElement('code');
       code.textContent = ev.name;
       const labelParts = [code, ev.summary ? ` ${ev.summary}` : ''];
       const diff = toolDiffStats(ev);
       if (diff) labelParts.push(' ', makeDiffBadge(diff.add, diff.del));
-      const d = this.block('tool st-run', chatIcon('run'), labelParts);
-      const pre = document.createElement('pre');
-      pre.textContent = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
-      d.querySelector('.body').append(pre);
-      group.querySelector(':scope > .body').append(d);
+      const d = this.block(isBang ? 'tool bang-blk st-run' : 'tool st-run', chatIcon('run'), labelParts, isBang);
+      if (!isBang) {
+        const pre = document.createElement('pre');
+        pre.textContent = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+        d.querySelector('.body').append(pre);
+      }
       if (ev.id) this.tools.set(ev.id, d);
-      this.updateToolGroup(group);
+      if (isBang) {
+        this.toolGroup = null;
+        body.append(d);
+      } else {
+        const group = this.ensureToolGroup(body);
+        group.querySelector(':scope > .body').append(d);
+        this.updateToolGroup(group);
+      }
     } else if (ev.kind === 'result') {
+      const isBang = ev.name === '!';
       let d = ev.id && this.tools.get(ev.id);
       if (!d) {
-        const group = this.ensureToolGroup(body);
         const code = document.createElement('code');
         code.textContent = ev.name || 'result';
-        d = this.block('tool', chatIcon('tool'), [code]);
-        group.querySelector(':scope > .body').append(d);
+        d = this.block(isBang ? 'tool bang-blk' : 'tool', chatIcon('tool'), [code], isBang);
+        if (isBang) {
+          this.toolGroup = null;
+          body.append(d);
+        } else {
+          const group = this.ensureToolGroup(body);
+          group.querySelector(':scope > .body').append(d);
+        }
       }
       const state = ev.status === 'error' ? 'ng' : ev.status === 'running' ? 'run' : 'ok';
       d.classList.remove('st-run', 'st-ok', 'st-ng');
@@ -1616,7 +1636,13 @@ class ChatView {
         pre.className = 'out';
         pre.textContent = ev.text;
         d.querySelector('.body').append(pre);
+      } else if (isBang && state !== 'run') {
+        const pre = document.createElement('pre');
+        pre.className = 'out bang-empty';
+        pre.textContent = '(出力なし)';
+        d.querySelector('.body').append(pre);
       }
+      if (isBang && !this.openTurn) this._awaitingTurnStart = false;
       this.updateToolGroup(d.closest('.tool-group'));
     } else if (ev.kind === 'image' && ev.src) {
       this.settleRunningTools();

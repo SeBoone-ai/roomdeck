@@ -143,3 +143,81 @@ def test_chat_synthetic_bang_events_and_agy_pane_parse():
 def test_chat_js_plan_mode_does_not_prefix_bang_command():
     js = (ROOT / "roomdeck" / "static" / "chat.js").read_text(encoding="utf-8")
     assert "!raw.startsWith('!')" in js
+
+
+def test_bang_sidecar_persists_across_restart_and_merges_chronologically(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROOMDECK_STATE", str(tmp_path))
+    conv = "11111111-1111-1111-1111-111111111111"
+    s1 = chat.push_synthetic_event("main", {"at": "2026-12-13T12:04:16Z", "kind": "user", "text": "!date"}, conv=conv)
+    s2 = chat.push_synthetic_event("main", {"at": "2026-12-13T12:04:16Z", "kind": "tool", "id": "b1", "name": "!"}, conv=conv)
+    s3 = chat.push_synthetic_event("main", {"at": "2026-12-13T12:04:16Z", "kind": "result", "id": "b1", "name": "!", "status": "ok", "text": "2026-12-13 21:04:16"}, conv=conv)
+    assert s1 < s2 < s3
+
+    chat._SYNTHETIC_EVENTS.clear()
+    loaded, cursor = chat.read_synthetic_events("main", 0, conv=conv)
+    assert cursor == s3
+    assert [e["kind"] for e in loaded] == ["user", "tool", "result"]
+    assert loaded[2]["text"] == "2026-12-13 21:04:16"
+
+    transcript = [
+        {"at": "2026-12-13T12:04:00Z", "kind": "assistant", "text": "before"},
+        {"at": "2026-12-13T12:05:00Z", "kind": "assistant", "text": "after"},
+    ]
+    merged = chat.merge_events_chronologically(transcript, loaded)
+    assert [e["kind"] for e in merged] == ["assistant", "user", "tool", "result", "assistant"]
+
+
+def test_extract_agy_bang_result_wrapped_multiline_and_truncated():
+    pane_text = "\n".join([
+        "● ! python3 -c 'print(\"hello\\n\\nworld\")'",
+        "  wrapped_arg",
+        "  ⎿  hello",
+        "",
+        "     world",
+        "────────────────────────────────────────",
+        ">",
+    ])
+    done, out, truncated = chat.extract_agy_bang_result(pane_text, 'python3 -c \'print("hello\\n\\nworld")\' wrapped_arg')
+    assert done is True
+    assert truncated is False
+    assert "hello\n\n     world" == out
+
+    huge = "● ! big\n  ⎿  " + ("x" * (chat.BANG_OUTPUT_MAX + 500)) + "\n────\n>"
+    done2, out2, trunc2 = chat.extract_agy_bang_result(huge, "big")
+    assert done2 is True
+    assert trunc2 is True
+    assert len(out2) <= chat.BANG_OUTPUT_MAX + 32
+
+
+def test_capture_agy_bang_output_timeout_emits_error_result(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROOMDECK_STATE", str(tmp_path))
+    conv = "22222222-2222-2222-2222-222222222222"
+    monkeypatch.setattr(server.room, "tmux", lambda *a, **kw: mock.Mock(returncode=0, stdout="● ! sleep 30\n"))
+    monkeypatch.setattr(server.time, "sleep", lambda s: None)
+    ticks = iter([0.0, 0.5, 99.0])
+    monkeypatch.setattr(server.time, "monotonic", lambda: next(ticks, 99.0))
+
+    server._capture_agy_bang_output("main", "sleep 30", "agy-bang-to", "2026-12-13T12:04:16Z", conv=conv, timeout_s=1.0)
+    evs, _ = chat.read_synthetic_events("main", 0, conv=conv)
+    assert len(evs) == 1
+    assert evs[0]["kind"] == "result"
+    assert evs[0]["status"] == "error"
+
+
+def test_non_agy_clients_do_not_emit_synthetic_bang_events(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROOMDECK_STATE", str(tmp_path))
+    monkeypatch.setattr(server, "read_gate", lambda *a, **kw: "input")
+    monkeypatch.setattr(server, "send_text", lambda *a, **kw: None)
+    monkeypatch.setattr(server, "send_keys", lambda *a, **kw: None)
+    monkeypatch.setattr(server.time, "sleep", lambda s: None)
+    for cli in ("claude", "codex"):
+        monkeypatch.setattr(server.room, "effective_client", lambda s, c=cli: c)
+        server.submit_text("room-1", "!date")
+    evs, _ = chat.read_synthetic_events("room-1", 0)
+    assert evs == []
+
+
+def test_chat_js_renders_bang_outside_tool_group_and_clears_thinking():
+    js = (ROOT / "roomdeck" / "static" / "chat.js").read_text(encoding="utf-8")
+    assert "bang-blk" in js
+    assert "ev.name === '!'" in js
