@@ -19,8 +19,8 @@ def run_node(script: str) -> None:
 class MobileArrowsAndMenuTests(unittest.TestCase):
     def test_index_cache_bust_and_sound_toggle(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertIn("static/deck.css?v=4", html)
-        self.assertIn("static/deck.js?v=4", html)
+        self.assertIn("static/deck.css?v=5", html)
+        self.assertIn("static/deck.js?v=5", html)
         self.assertIn('id="sound-toggle"', html)
 
     def test_nav_mode_toggle_and_api_keys_dispatch(self):
@@ -42,6 +42,8 @@ function makeNode(tag = 'div', cls = '') {{
     hidden: false,
     title: '',
     style: {{ setProperty() {{}}, removeProperty() {{}} }},
+      setAttribute(k, v) {{ this.attrs = this.attrs || {{}}; this.attrs[k] = String(v); }},
+      getAttribute(k) {{ return (this.attrs && this.attrs[k]) || null; }},
     dataset: {{}},
     classList: {{
       add(c) {{ classes.add(c); }},
@@ -96,6 +98,7 @@ const ctx = vm.createContext({{
   }},
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync({str(STATIC_DIR / "display.js")!r}, 'utf8'), ctx);
 const deckSrc = fs.readFileSync({deck_js!r}, 'utf8').replace(/\\ndeck\\.init\\(\\);\\s*$/, '\\n');
 vm.runInContext(deckSrc, ctx);
 const d = vm.runInContext('({{ Pane, deck }})', ctx);
@@ -162,6 +165,8 @@ function makeNode(tag = 'div', cls = '') {{
     hidden: false,
     title: '',
     style: {{ setProperty() {{}}, removeProperty() {{}} }},
+      setAttribute(k, v) {{ this.attrs = this.attrs || {{}}; this.attrs[k] = String(v); }},
+      getAttribute(k) {{ return (this.attrs && this.attrs[k]) || null; }},
     dataset: {{}},
     classList: {{
       add(c) {{ classes.add(c); }},
@@ -227,6 +232,7 @@ const ids = {{
   'side-resizer': resizer,
   panes,
   'v-room': makeNode('div'),
+      'side-park': makeNode('div'),
 }};
 const ctx = vm.createContext({{
   document: {{
@@ -251,6 +257,7 @@ const ctx = vm.createContext({{
   crypto: {{ randomUUID: () => 'uuid-1' }},
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync({str(STATIC_DIR / "display.js")!r}, 'utf8'), ctx);
 const deckSrc = fs.readFileSync({deck_js!r}, 'utf8').replace(/\\ndeck\\.init\\(\\);\\s*$/, '\\n');
 vm.runInContext(deckSrc, ctx);
 const d = vm.runInContext('({{ Pane, deck, MENU_OPTION }})', ctx);
@@ -270,12 +277,12 @@ d.deck.openMenu(p1);
 assert.equal(p1.isMenuPane, true);
 assert.equal(p1.select.value, d.MENU_OPTION);
 assert.equal(p1.answers.hidden, true);
-assert.equal(side.parentElement, p1.menuSlot);
+assert.equal(p1.menuSlot.children[0], side);
 assert.equal(JSON.stringify(d.deck.serialize(d.deck.root)), JSON.stringify({{ menu: true }}));
 
 p1.show('main', false);
 assert.equal(p1.isMenuPane, false);
-assert.equal(side.parentElement, app);
+assert.equal(side.parentElement, ids['side-park']);
 assert.equal(p1.select.value, 'main');
 assert.equal(JSON.stringify(d.deck.serialize(d.deck.root)), JSON.stringify({{ room: 'main' }}));
 """)
@@ -296,6 +303,8 @@ function makeNode(tag = 'div') {{
     title: '',
     value: '',
     style: {{ setProperty() {{}}, removeProperty() {{}} }},
+      setAttribute(k, v) {{ this.attrs = this.attrs || {{}}; this.attrs[k] = String(v); }},
+      getAttribute(k) {{ return (this.attrs && this.attrs[k]) || null; }},
     classList: {{ add() {{}}, remove() {{}}, toggle() {{ return false; }}, contains() {{ return false; }} }},
     appendChild(c) {{ this.children.push(c); return c; }},
     addEventListener() {{}},
@@ -332,6 +341,7 @@ const ctx = vm.createContext({{
   crypto: {{ randomUUID: () => 'uuid-1' }},
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync({str(STATIC_DIR / "display.js")!r}, 'utf8'), ctx);
 const deckSrc = fs.readFileSync({deck_js!r}, 'utf8').replace(/\\ndeck\\.init\\(\\);\\s*$/, '\\n');
 vm.runInContext(deckSrc, ctx);
 const deckObj = vm.runInContext('deck', ctx);
@@ -339,7 +349,7 @@ const deckObj = vm.runInContext('deck', ctx);
 let chimes = 0;
 deckObj.playChime = () => {{ chimes += 1; }};
 deckObj.bindView();
-assert.equal(soundBtn.textContent, '🔔');
+assert.ok(soundBtn.innerHTML.includes('<svg'));
 
 deckObj.rooms = [{{ name: 'main', state: 'working' }}, {{ name: 'room-1', state: 'working' }}];
 deckObj.checkAttentionSound();
@@ -354,10 +364,10 @@ deckObj.checkAttentionSound();
 assert.equal(chimes, 2);
 
 soundBtn.onclick();
-assert.equal(soundBtn.textContent, '🔕');
+assert.ok(soundBtn.innerHTML.includes('<svg'));
 assert.equal(storage.get('sound'), 'false');
 soundBtn.onclick();
-assert.equal(soundBtn.textContent, '🔔');
+assert.ok(soundBtn.innerHTML.includes('<svg'));
 assert.equal(chimes, 3);
 """)
 
@@ -380,6 +390,8 @@ function makeNode(tag = 'div', cls = '') {{
     hidden: false,
     title: '',
     style: {{ setProperty() {{}}, removeProperty() {{}} }},
+      setAttribute(k, v) {{ this.attrs = this.attrs || {{}}; this.attrs[k] = String(v); }},
+      getAttribute(k) {{ return (this.attrs && this.attrs[k]) || null; }},
     dataset: {{}},
     classList: {{
       add(c) {{ classes.add(c); }},
@@ -428,6 +440,7 @@ const ctx = vm.createContext({{
   crypto: {{ randomUUID: () => 'uuid-1' }},
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
+    vm.runInContext(fs.readFileSync({str(STATIC_DIR / "display.js")!r}, 'utf8'), ctx);
 const deckSrc = fs.readFileSync({deck_js!r}, 'utf8').replace(/\\ndeck\\.init\\(\\);\\s*$/, '\\n');
 vm.runInContext(deckSrc, ctx);
 const d = vm.runInContext('({{ Pane }})', ctx);
@@ -442,12 +455,10 @@ const p = new d.Pane({{
 }});
 const kids = p.answers.children;
 const choicesIdx = kids.indexOf(p.choices);
-const cmdIdx = kids.indexOf(p.cmdBar);
 const navToggleIdx = kids.indexOf(p.navToggleBtn);
 const navKeysIdx = kids.indexOf(p.navKeys);
 assert.ok(choicesIdx >= 0);
-assert.ok(cmdIdx > choicesIdx);
-assert.equal(navToggleIdx, cmdIdx + 1);
+assert.ok(navToggleIdx > choicesIdx);
 assert.equal(navKeysIdx, navToggleIdx + 1);
 assert.deepEqual(
   p.navKeys.children.map(c => c.textContent),

@@ -22,6 +22,8 @@ class LaunchTest(unittest.TestCase):
         for name in ("launch.sh", "launch.ps1", "install.py"):
             shutil.copy2(ROOT / name, self.source)
         shutil.copytree(ROOT / "roomdeck", self.source / "roomdeck")
+        shutil.copytree(ROOT / "bin", self.source / "bin")
+        shutil.copytree(ROOT / "skills", self.source / "skills")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]

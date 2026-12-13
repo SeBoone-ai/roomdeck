@@ -38,7 +38,7 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 
 ### Launch and verify from the selected source
 
-- Run `sh launch.sh` in the chosen POSIX environment. On Windows with a default WSL2 user distro, `.\launch.ps1` does this from PowerShell. If local script policy blocks the PowerShell script, use the named-distro command above. Keep any selected interpreter and PATH settings for subsequent launches.
+- Run `sh launch.sh` in the chosen POSIX environment. On Windows with a default WSL2 user distro, `.\launch.ps1` does this from PowerShell. If local script policy blocks the PowerShell script, use the named-distro command above. Keep any selected interpreter and PATH settings for subsequent launches. During setup, `install.py` also copies the three bundled RoomDeck etiquette skills (`skills/roomdeck-talk/SKILL.md`, `skills/roomdeck-conductor/SKILL.md`, `skills/roomdeck-worker/SKILL.md`) into `~/.agents/skills/` (and `~/.claude/skills/` when `~/.claude` exists) without overwriting any existing user files.
 - Open the printed loopback URL on the user's computer, using the Windows browser for a Windows user. Verify the actual RoomDeck page. If the launcher reports an occupied port, leave the listener alone and retry with a free managed port (e.g. `ROOMDECK_PORT=7692 sh launch.sh`). Report the working URL and relaunch command. The direct server retains its native default of 7690.
 - A fresh managed launch opens the Tasks screen. Confirm that installed AI clients appear, or that “Set up an AI” is available. The public demo in `roomdeck/static/try.html` works directly from a file. On the Tasks screen, Codex and Claude Code can receive a draft by terminal paste after the user confirms the AI is ready. Press Enter to submit. Custom clients open their terminal. Let the user sign in, approve folder access and submit their own first real request. Verify an actual provider reply before reporting AI setup complete. If provider access is unavailable, report exactly which checks passed.
 - For a separate terminal diagnostic, use “Open terminal view”, then a new Shell room. Run `printf 'Room%s\n' Deck` and check for the distinct output line. Preserve ongoing work. This verifies local transport only.
@@ -48,14 +48,15 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 
 | File | Responsibility |
 |---|---|
-| `install.py`, `launch.sh`, `launch.ps1` | Per-user install, update, readiness and detached web server lifecycle |
-| `roomdeck/room.py` | `tmux` session lifecycle (`open`, `ls`, `attach`, `classify`, `close`, `mark-closed`), input/approval/working screen classification, config loading |
-| `roomdeck/server.py` | Stdlib `ThreadingHTTPServer`, SSE frame-delta streaming (`/api/stream`), text/key input (`/api/text`, `/api/keys` -> tmux `send-keys` / `load-buffer`), file/image drop (`/api/drop`), directory browser (`/api/dirs`), host/origin checks |
-| `roomdeck/static/index.html` | App shell, sidebar (`USAGE`, `ROOMS`, `MACHINE`, font/theme controls), new-room modal |
-| `roomdeck/static/themes.js` | 8 color themes (`THEMES`), CSS variable application (`applyTheme`) |
-| `roomdeck/static/deck.css` | Layout, splitters, ANSI/wide-char line styling, `.agy-user` band, `.fold-head` / `.fold-hide`, mobile & embed modes |
-| `roomdeck/static/deck.js` | `Pane` & `deck` state, ANSI/SGR parser, dock detection, `applyNoiseFolds`, clickable `findMenu`, IME/keyboard/mouse/touch input, drag-and-drop |
-| `tests/` | `test_room.py` (tmux integration), `test_server.py` (HTTP/SSE/security), `test_themes_and_agy_band.py` (Node VM frontend tests) |
+| `install.py`, `launch.sh`, `launch.ps1` | Per-user install, update, non-destructive skill wiring, readiness and detached web server lifecycle |
+| `roomdeck/room.py` | `tmux` session lifecycle (`open`, `ls`, `attach`, `classify`, `close`, `mark-closed`), hook/log-driven state classification, permission mode flags, config loading |
+| `roomdeck/hooks.py`, `bin/deck-hook` | Startup hook injection (`claude --settings`, `codex -c hooks.*`) and per-room `PermissionRequest`/`Stop` state |
+| `roomdeck/chat.py`, `roomdeck/chatlog/` | Log-driven chat parser (`agy`, `claude`, `codex`), sanitized local Markdown/HTML viewer, image serving |
+| `roomdeck/topics.py`, `roomdeck/ask_store.py`, `bin/roomdeck-ask` | Generic `main` → `conductor` → `room-N` routing (`PASS`/`PEND`/`ACK`/`RPT`/`RELEASE`), `status.md`, and Remind queue (`asks.json`) |
+| `roomdeck/server.py` | Stdlib `ThreadingHTTPServer`, chat & terminal SSE streaming, safe `/api/submit` & `/api/chat/respond`, `/api/asks*`, `/api/drop`, `/api/dirs`, host/origin checks |
+| `roomdeck/static/` | Chat-first UI (`chat.js`, `deck.js`, `index.html`, `deck.css`, `room-shared.css`, `room-ui.js`, `display.js`), 8 themes (`themes.js`), `tasks.html`, `try.html` |
+| `skills/roomdeck-{talk,conductor,worker}/SKILL.md` | Bundled non-destructive etiquette skills for Talk, Conductor, and Work rooms |
+| `tests/` | Unit and integration tests (`test_room.py`, `test_server.py`, `test_install.py`, `test_themes_and_agy_band.py`, etc.) |
 
 ## Safe Extension Points
 
@@ -69,7 +70,7 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 1. **Loopback bind by default**: `server.py` defaults to `HOST = "127.0.0.1"`. Never default to `0.0.0.0` or disable `Host` / `Origin` checks.
 2. **No unauthenticated public exposure**: RoomDeck executes interactive shells and `tmux` commands. Remote access must go through an authenticated tunnel or reverse proxy (e.g. Tailscale Serve) with explicit `site.hosts` and `site.origins`.
 3. **Strict input validation**:
-   - Room names must match `ROOM_RE` (`main|watch|room-[1-9][0-9]?`) or `SESSION_RE` (`^[A-Za-z0-9_.-]{1,64}$`) before reaching `tmux`.
+- **Room name validation**: Room names must match `ROOM_RE` (`main|conductor|watch|room-[1-9][0-9]?`) or `SESSION_RE` (`^[A-Za-z0-9_.-]{1,64}$`) before reaching `tmux`.
    - Keys sent to `/api/keys` must be in the `KEYS` allowlist.
    - `/api/dirs` must resolve within `Path.home()`.
    - `/api/drop` must strip directory components (`Path(name).name`), validate image headers when `image=1`, and write with `0o600` inside `0o700` per-drop directories.

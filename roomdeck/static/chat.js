@@ -1,0 +1,1685 @@
+'use strict';
+
+// Chat view of a room, built from the CLI's own transcript (api/chat/stream). The terminal view stays one click away.
+const ChatMode = {
+  key: room => `chatview:${room}`,
+  pref(room) {
+    try { return localStorage.getItem(ChatMode.key(room)) === 'term' ? 'term' : 'chat'; } catch { return 'chat'; }
+  },
+  setPref(room, value) {
+    try { localStorage.setItem(ChatMode.key(room), value === 'term' ? 'term' : 'chat'); } catch { /* storage unavailable */ }
+  },
+  view({ available, pref, unbound }) { return available && pref === 'chat' && !unbound ? 'chat' : 'term'; },
+};
+
+const SLASH_COMMANDS = typeof SHARED_SLASH_COMMANDS !== 'undefined' ? SHARED_SLASH_COMMANDS : {
+  claude: [
+    ['/model', 'モデルを切り替え（既定値を上書き、一時変更は s キー）'],
+    ['/effort', '推論レベルを切り替え（既定値を上書き）'],
+    ['/compact', '会話を圧縮してコンテキストを節約'],
+    ['/clear', '会話履歴をクリア'],
+    ['/context', 'コンテキスト使用量を確認'],
+    ['/cost', 'トークン使用量とコストを確認'],
+    ['/plan', 'プランモードに切り替え'],
+    ['/permissions', '権限設定を確認・変更'],
+    ['/status', 'セッション状態を確認'],
+    ['/help', 'ヘルプを表示'],
+  ],
+  codex: [
+    ['/model', 'モデル・推論レベルを切り替え'],
+    ['/approvals', '承認ポリシーを変更'],
+    ['/permissions', 'サンドボックス・権限を確認'],
+    ['/compact', '会話を圧縮'],
+    ['/new', '新しいスレッドを開始'],
+    ['/diff', '現在の差分を表示'],
+    ['/status', 'セッション状態を確認'],
+    ['/review', '変更をレビュー'],
+  ],
+  agy: [
+    ['/model', '1回限りのモデル指定（/model <model> <prompt>）'],
+    ['/effort', '推論レベルを切り替え（既定値保存）'],
+    ['/compact', '会話を圧縮'],
+    ['/clear', '会話をクリア'],
+    ['/status', '状態を確認'],
+    ['/help', 'ヘルプを表示'],
+  ],
+};
+
+function toolDiffStats(ev) {
+  const args = ev.args || {};
+  let add = 0;
+  let del = 0;
+  const countLines = s => (typeof s === 'string' && s.length ? s.split('\n').length : 0);
+  if (typeof args.Target === 'string' || typeof args.Replacement === 'string') {
+    del += countLines(args.Target);
+    add += countLines(args.Replacement);
+  } else if (typeof args.TargetContent === 'string' || typeof args.ReplacementContent === 'string') {
+    del += countLines(args.TargetContent);
+    add += countLines(args.ReplacementContent);
+  } else if (typeof args.old_string === 'string' || typeof args.new_string === 'string') {
+    del += countLines(args.old_string);
+    add += countLines(args.new_string);
+  } else if (typeof args.patch === 'string' || typeof args.diff === 'string') {
+    const counts = diffCountsFromLines((args.patch || args.diff).split('\n'));
+    add += counts.add;
+    del += counts.del;
+  } else if (typeof args.CodeContent === 'string' || typeof args.content === 'string') {
+    if (ev.name === 'write_to_file' || ev.name === 'Write') add += countLines(args.CodeContent || args.content);
+  }
+  return (add || del) ? { add, del } : null;
+}
+
+class ChatLightbox {
+  constructor() {
+    this.node = chatDiv('chat-lb');
+    this.node.hidden = true;
+    this.node.setAttribute('role', 'dialog');
+    this.node.setAttribute('aria-modal', 'true');
+    this.node.setAttribute('aria-label', '画像の拡大表示');
+    const bar = chatDiv('chat-lb-bar');
+    this.cap = chatDiv('chat-lb-cap');
+    this.dl = document.createElement('a');
+    this.dl.className = 'cb';
+    this.dl.title = '画像を保存';
+    this.dl.setAttribute('aria-label', '画像を保存');
+    this.dl.append(chatIcon('dl'));
+    this.closeBtn = chatButton('close', '閉じる (Esc)');
+    bar.append(this.cap, this.dl, this.closeBtn);
+    const stage = chatDiv('chat-lb-stage');
+    this.prevBtn = chatButton('prev', '前の画像', 'cb nav');
+    this.nextBtn = chatButton('next', '次の画像', 'cb nav');
+    this.img = document.createElement('img');
+    this.img.alt = '';
+    stage.append(this.prevBtn, this.img, this.nextBtn);
+    this.node.append(bar, stage);
+    this.closeBtn.onclick = () => this.close();
+    this.prevBtn.onclick = () => this.step(-1);
+    this.nextBtn.onclick = () => this.step(1);
+    this.node.addEventListener('click', e => { if (e.target === this.node || e.target === stage) this.close(); });
+    document.addEventListener('keydown', e => {
+      if (this.node.hidden) return;
+      if (e.key === 'Escape') { e.preventDefault(); this.close(); }
+      if (e.key === 'ArrowLeft') this.step(-1);
+      if (e.key === 'ArrowRight') this.step(1);
+    }, true);
+    document.body.append(this.node);
+  }
+
+  open(list, index) {
+    this.list = list;
+    this.index = index;
+    this.show();
+    this.node.hidden = false;
+    this.closeBtn.focus();
+  }
+
+  step(d) { if (this.list?.length) { this.index = (this.index + d + this.list.length) % this.list.length; this.show(); } }
+
+  show() {
+    const im = this.list[this.index];
+    this.img.src = im.src;
+    this.img.alt = im.name;
+    this.dl.href = im.src;
+    this.dl.setAttribute('download', im.name);
+    this.cap.textContent = `${this.index + 1}/${this.list.length}  ${im.name}`;
+    this.prevBtn.hidden = this.nextBtn.hidden = this.list.length < 2;
+  }
+
+  close() { this.node.hidden = true; this.img.removeAttribute('src'); }
+}
+
+class ChatView {
+  constructor(pane) {
+    this.pane = pane;
+    this.room = null;
+    this.cli = null;
+    this.model = '';
+    this.effort = '';
+    this.permissionMode = '';
+    this.pickerSeq = 0;
+    this.contextUsage = null;
+    this.openTurn = false;
+    this.roomState = '';
+    this.needsTerminal = false;
+    this._awaitingTurnStart = false;
+    this.pendingAction = null;
+    this.answeredActionIds = new Set();
+    this._respondingActionId = null;
+    this._lastActionRespondedAt = 0;
+    this._actionCooldownTimer = null;
+    this._thinkingNode = null;
+    this._provisionalAskNode = null;
+    this.source = null;
+    this.unbound = false;
+    this.pendingFollowups = [];
+    this._followupSeq = 0;
+    this._flushingFollowups = false;
+    this.slashIndex = 0;
+    this.slashItems = [];
+    this.viewerData = null;
+    this.viewerMode = 'rendered';
+    this._userScrolledUp = false;
+    this._lastScrollTop = 0;
+    this._suppressScrollDetect = false;
+    this.node = chatDiv('chat-view');
+    this.node.hidden = true;
+    this.mainCol = chatDiv('chat-main');
+    this.banner = chatDiv('chat-banner');
+    this.banner.hidden = true;
+    this.bannerText = document.createElement('span');
+    this.bannerText.textContent = '文字画面での操作が必要です';
+    this.bannerBtn = chatButton('term', '文字画面に切り替える');
+    this.banner.append(this.bannerText, this.bannerBtn);
+    this.log = chatDiv('chat-log');
+    this.log.setAttribute('role', 'log');
+    this.log.setAttribute('aria-live', 'polite');
+    this.actionDock = chatDiv('chat-action-dock');
+    this.actionDock.hidden = true;
+    this.slashMenu = chatDiv('slash-menu');
+    this.slashMenu.hidden = true;
+    this.composerNote = chatDiv('composer-note');
+    this.composerNote.hidden = true;
+    this.form = document.createElement('form');
+    this.form.className = 'chat-composer';
+    this.attach = chatButton('plus', '画像を添付');
+    this.refBtn = document.createElement('button');
+    this.refBtn.type = 'button';
+    this.refBtn.className = 'cb composer-sym';
+    this.refBtn.textContent = '@';
+    this.refBtn.title = 'ファイル・参照を挿入';
+    this.refBtn.setAttribute('aria-label', 'ファイル・参照を挿入');
+    this.cmdBtn = document.createElement('button');
+    this.cmdBtn.type = 'button';
+    this.cmdBtn.className = 'cb composer-sym';
+    this.cmdBtn.textContent = '/';
+    this.cmdBtn.title = 'コマンドを検索・挿入';
+    this.cmdBtn.setAttribute('aria-label', 'コマンドを検索・挿入');
+    this.modelPill = document.createElement('button');
+    this.modelPill.type = 'button';
+    this.modelPill.className = 'composer-pill model-pill';
+    this.modelPill.hidden = true;
+    this.effortPill = document.createElement('button');
+    this.effortPill.type = 'button';
+    this.effortPill.className = 'composer-pill effort-pill';
+    this.effortPill.hidden = true;
+    this.ctxRing = document.createElement('span');
+    this.ctxRing.className = 'ctx-ring';
+    this.ctxRing.title = 'コンテキスト使用率';
+    this.ctxRing.hidden = true;
+    this.modePill = document.createElement('span');
+    this.modePill.className = 'composer-pill mode-pill';
+    this.modePill.hidden = true;
+    this.planMode = false;
+    this.planBtn = chatButton('plan', 'プランモード切替（次回送信に /plan 付与）', 'cb plan-btn');
+    this.planBtn.setAttribute('aria-pressed', 'false');
+    this.stopBtn = chatButton('stop', '実行中の作業を中止 (空欄 Esc)', 'cb stop-btn');
+    this.stopBtn.hidden = true;
+    this.composerPopup = chatDiv('composer-popup');
+    this.composerPopup.hidden = true;
+    this.file = document.createElement('input');
+    this.file.type = 'file';
+    this.file.accept = 'image/png,image/jpeg,image/gif,image/webp';
+    this.file.multiple = true;
+    this.file.hidden = true;
+    this.input = document.createElement('textarea');
+    this.input.rows = 1;
+    this.input.placeholder = 'メッセージを入力';
+    this.input.setAttribute('aria-label', 'Talk への入力');
+    this.sendBtn = chatButton('send', '送信', 'cb send');
+    this.sendBtn.type = 'submit';
+    const bar = chatDiv('chat-composer-bar');
+    const barLeft = chatDiv('chat-composer-left');
+    const barRight = chatDiv('chat-composer-right');
+    barLeft.append(this.attach, this.refBtn, this.cmdBtn, this.modelPill, this.effortPill);
+    barRight.append(this.ctxRing, this.modePill, this.planBtn, this.stopBtn, this.sendBtn);
+    bar.append(barLeft, barRight);
+    this.form.append(this.slashMenu, this.composerPopup, this.composerNote, this.file, this.input, bar);
+    this.mainCol.append(this.banner, this.log, this.actionDock, this.form);
+    this.viewer = chatDiv('chat-viewer');
+    this.viewer.hidden = true;
+    const vHead = chatDiv('chat-viewer-head');
+    this.viewerTitle = chatDiv('chat-viewer-title');
+    this.viewerToggle = chatButton('code', 'ソース表示に切り替え', 'cb viewer-toggle');
+    this.viewerClose = chatButton('close', 'ビューアを閉じる', 'cb viewer-close');
+    vHead.append(this.viewerTitle, this.viewerToggle, this.viewerClose);
+    this.viewerBody = chatDiv('chat-viewer-body');
+    this.viewer.append(vHead, this.viewerBody);
+    this.node.append(this.mainCol, this.viewer);
+    this.bind();
+  }
+
+  bind() {
+    this.bannerBtn.onclick = () => this.pane.setChatPref('term');
+    this.log.addEventListener('wheel', e => {
+      if (e.deltaY < 0 && this.log.scrollHeight > this.log.clientHeight) this._userScrolledUp = true;
+    }, { passive: true });
+    let chatTouchY = null;
+    this.log.addEventListener('touchstart', e => {
+      chatTouchY = e.touches.length === 1 ? e.touches[0].clientY : null;
+    }, { passive: true });
+    this.log.addEventListener('touchmove', e => {
+      if (chatTouchY === null || e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      if (y - chatTouchY > 2 && this.log.scrollHeight > this.log.clientHeight) this._userScrolledUp = true;
+      chatTouchY = y;
+    }, { passive: true });
+    this.log.addEventListener('scroll', () => {
+      const dist = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight;
+      if (!this._suppressScrollDetect && this.log.scrollTop < this._lastScrollTop) {
+        this._userScrolledUp = true;
+      } else if (dist <= 1) {
+        this._userScrolledUp = false;
+      }
+      this._lastScrollTop = this.log.scrollTop;
+      this.pane?.updateLatestBtn?.(!this.atEnd());
+    });
+    this.log.addEventListener('click', e => {
+      const fileBtn = e.target.closest('.file-url-link');
+      if (fileBtn && fileBtn.dataset.fileUrl) { this.openLocalFile(fileBtn.dataset.fileUrl); return; }
+      const docBtn = e.target.closest('.doc-link');
+      if (docBtn && docBtn.dataset.docPath) { this.openViewer(docBtn.dataset.docPath); return; }
+      const thumb = e.target.closest('.chat-thumb');
+      if (thumb) { this.openImage(thumb); return; }
+      const codeCopy = e.target.closest('.chat-code-copy');
+      if (codeCopy) {
+        if (codeCopy.dataset.code) copyText(codeCopy.dataset.code).then(ok => { if (ok) this.pane.toast(); });
+        return;
+      }
+      const copy = e.target.closest('.chat-copy');
+      if (copy) this.copyTurn(copy);
+    });
+    this.log.addEventListener('mouseup', e => {
+      if (e.target.closest('button, a, input, textarea, select')) return;
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed) return;
+      const txt = sel.toString().trim();
+      if (!txt) return;
+      copyText(txt).then(ok => { if (ok) this.pane?.toast?.(); });
+    });
+    this.viewerToggle.onclick = () => {
+      this.viewerMode = this.viewerMode === 'rendered' ? 'source' : 'rendered';
+      this.renderViewer();
+    };
+    this.viewerClose.onclick = () => this.closeViewer();
+    this.modelPill.onclick = () => this.toggleModelPopup();
+    this.effortPill.onclick = () => this.toggleEffortPopup();
+    this.planBtn.onclick = () => {
+      this.planMode = !this.planMode;
+      this.planBtn.setAttribute('aria-pressed', String(this.planMode));
+    };
+    this.stopBtn.onclick = () => this.abortTurn();
+    this.attach.onclick = () => this.file.click();
+    this.refBtn.onclick = () => this.insertPrefix('@');
+    this.cmdBtn.onclick = () => {
+      if (!this.input.value.startsWith('/')) this.input.value = `/${this.input.value}`;
+      this.autosize();
+      this.updateSlashMenu();
+      if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+    };
+    this.file.onchange = () => { this.addImages([...this.file.files]); this.file.value = ''; };
+    this.input.addEventListener('paste', e => {
+      const images = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'))
+        .map(i => i.getAsFile()).filter(Boolean);
+      if (!images.length) return;
+      e.preventDefault();
+      this.addImages(images);
+    });
+    this.input.addEventListener('input', () => { this.autosize(); this.updateSlashMenu(); });
+    this.input.addEventListener('keydown', e => {
+      if (!this.slashMenu.hidden && this.slashItems.length) {
+        if (e.key === 'ArrowDown') { e.preventDefault(); this.moveSlash(1); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); this.moveSlash(-1); return; }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing)) {
+          e.preventDefault();
+          this.pickSlash(this.slashIndex);
+          return;
+        }
+        if (e.key === 'Escape') { e.preventDefault(); this.hideSlashMenu(); return; }
+      }
+      if (e.key === 'Escape' && !this.input.value && this.openTurn) {
+        e.preventDefault();
+        this.abortTurn();
+        return;
+      }
+      if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229 || isMobile()) return;
+      e.preventDefault();
+      this.form.requestSubmit();
+    });
+    this.form.addEventListener('submit', e => { e.preventDefault(); this.submit(); });
+  }
+
+  autosize() {
+    this.input.style.height = 'auto';
+    this.input.style.height = `${Math.min(this.input.scrollHeight, 200)}px`;
+  }
+
+  showComposerNote(msg) {
+    this.composerNote.textContent = msg;
+    this.composerNote.hidden = !msg;
+    if (msg) {
+      clearTimeout(this._noteTimer);
+      this._noteTimer = setTimeout(() => { this.composerNote.hidden = true; }, 4500);
+    }
+  }
+
+  async addImages(files) {
+    const valid = [];
+    const skipped = [];
+    for (const f of files || []) {
+      if (f.size > MAX_IMAGE_BYTES) { skipped.push(`${f.name || 'image'}: 10MB超`); continue; }
+      if (valid.length >= MAX_PASTE_IMAGES) { skipped.push(`最大${MAX_PASTE_IMAGES}枚まで`); break; }
+      valid.push(f);
+    }
+    if (skipped.length) this.showComposerNote(`画像制限 (${skipped.join(', ')})`);
+    if (!valid.length) return;
+    const paths = await this.pane.uploadImages(valid);
+    if (!paths.length) return;
+    const v = this.input.value;
+    this.input.value = (v && !/\s$/.test(v) ? `${v} ` : v) + paths.join(' ');
+    this.autosize();
+    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+  }
+
+  async submit() {
+    const raw = this.input.value.trim();
+    if (!raw || !this.room) return;
+    const text = this.planMode && !raw.startsWith('/') && !raw.startsWith('!') ? `/plan ${raw}` : raw;
+    this.hideSlashMenu();
+    this.hideComposerPopup();
+    if (this.shouldDeferFollowup()) {
+      this.enqueueFollowup(text);
+      if (this.planMode) {
+        this.planMode = false;
+        this.planBtn.setAttribute('aria-pressed', 'false');
+      }
+      this.input.value = '';
+      this.autosize();
+      this.scrollToEnd();
+      return;
+    }
+    const wasOpenTurn = this.openTurn;
+    this.sendBtn.disabled = true;
+    const ok = await this.pane.submitChat(text);
+    this.sendBtn.disabled = false;
+    if (ok) {
+      if (this.planMode) {
+        this.planMode = false;
+        this.planBtn.setAttribute('aria-pressed', 'false');
+      }
+      if (wasOpenTurn) this.trackSentFollowup(text);
+      else this._awaitingTurnStart = true;
+      this.syncThinkingIndicator();
+      this.input.value = '';
+      this.autosize();
+      this.scrollToEnd();
+    }
+  }
+
+  open(room) {
+    if (this.room === room && this.source) return;
+    this.close();
+    this.room = room;
+    this.cli = null;
+    this.model = '';
+    this.effort = '';
+    this.permissionMode = '';
+    this.pickerSeq = 0;
+    this.contextUsage = null;
+    this.openTurn = false;
+    this.roomState = '';
+    this.needsTerminal = false;
+    this._awaitingTurnStart = false;
+    this.unbound = false;
+    this.input.setAttribute('aria-label', `${room} への入力`);
+    this.clear();
+    const source = new EventSource(`api/chat/stream?room=${encodeURIComponent(room)}`);
+    source.addEventListener('bound', e => {
+      const d = JSON.parse(e.data);
+      this.cli = d.cli || null;
+      this.openTurn = Boolean(d.openTurn);
+      if (typeof d.state === 'string') this.roomState = d.state;
+      if (this.openTurn) this._awaitingTurnStart = false;
+      if (d.reset) this.clear();
+      this.applyMeta(d);
+      this.setPendingAction(d.pendingAction || null);
+      this.setUnbound(false);
+      if (!this.openTurn) {
+        this._awaitingTurnStart = false;
+        this.settleRunningTools();
+        this.settleFollowupsOnTurnEnd();
+      }
+      this.syncThinkingIndicator();
+    });
+    source.addEventListener('unbound', () => {
+      this.cli = null;
+      this.openTurn = false;
+      this.roomState = '';
+      this._awaitingTurnStart = false;
+      this.setPendingAction(null);
+      this.setUnbound(true);
+      this.clearThinkingIndicator();
+    });
+    source.addEventListener('chat', e => {
+      const d = JSON.parse(e.data);
+      if (d.cli) this.cli = d.cli;
+      if (typeof d.openTurn === 'boolean') this.openTurn = d.openTurn;
+      if (typeof d.state === 'string') this.roomState = d.state;
+      if (this.openTurn) this._awaitingTurnStart = false;
+      this.applyMeta(d);
+      if ('pendingAction' in d) this.setPendingAction(d.pendingAction || null);
+      this.add(d.events || []);
+      if (!this.openTurn) {
+        this._awaitingTurnStart = false;
+        this.settleRunningTools();
+        this.settleFollowupsOnTurnEnd();
+      }
+      this.syncThinkingIndicator();
+    });
+    source.addEventListener('meta', e => {
+      this.applyMeta(JSON.parse(e.data));
+    });
+    source.addEventListener('action', e => {
+      const d = JSON.parse(e.data);
+      this.setPendingAction(d.pendingAction || null);
+    });
+    this.source = source;
+  }
+
+  close() {
+    if (this.source) { this.source.close(); this.source = null; }
+    this.room = null;
+    this.cli = null;
+    this.model = '';
+    this.effort = '';
+    this.permissionMode = '';
+    this.pickerSeq = 0;
+    this.contextUsage = null;
+    this.openTurn = false;
+    this.roomState = '';
+    this.needsTerminal = false;
+    this._awaitingTurnStart = false;
+    this.hideSlashMenu();
+    this.closeViewer();
+    this.renderMeta();
+    this.setPendingAction(null);
+    this.clearThinkingIndicator();
+  }
+
+  applyMeta(d) {
+    if (!d) return;
+    if ('model' in d) this.model = d.model || '';
+    if ('effort' in d) this.effort = d.effort || '';
+    if ('permissionMode' in d) this.permissionMode = d.permissionMode || '';
+    if (typeof d.pickerSeq === 'number') this.pickerSeq = d.pickerSeq;
+    if ('contextUsage' in d) this.contextUsage = d.contextUsage || null;
+    this.renderMeta();
+    if (this.pane?.pickerPending && this.cli && this.cli !== 'agy' && !this.unbound &&
+        this.pickerSeq > this.pane.pickerPending.seq) {
+      this.pane.pickerPending = null;
+      this.pane.setChatPref('chat');
+    }
+  }
+
+  renderMeta() {
+    if (this.model) {
+      const shortModel = formatModelLabel(this.model, this.cli);
+      this.modelPill.replaceChildren(chatIcon('chip', 'ci'), document.createTextNode(shortModel), chatIcon('down', 'ci chev-sm'));
+      this.modelPill.hidden = false;
+      this.modelPill.title = `${this.model} — クリックでモデル切替`;
+      this.modelPill.setAttribute('aria-label', this.modelPill.title);
+      this.effortPill.replaceChildren(chatIcon('lightning', 'ci'), document.createTextNode(this.effort || 'medium'), chatIcon('down', 'ci chev-sm'));
+      this.effortPill.hidden = false;
+      this.effortPill.title = `推論レベル: ${this.effort || 'medium'} — クリックで切替`;
+      this.effortPill.setAttribute('aria-label', this.effortPill.title);
+    } else {
+      this.modelPill.hidden = true;
+      this.effortPill.hidden = true;
+    }
+    if (this.stopBtn) this.stopBtn.hidden = !this.openTurn;
+    if (this.permissionMode) {
+      this.modePill.textContent = `${this.permissionMode}`;
+      this.modePill.title = `権限モード: ${this.permissionMode}`;
+      this.modePill.hidden = false;
+    } else {
+      this.modePill.hidden = true;
+    }
+    this.renderContextRing();
+  }
+
+  renderContextRing() {
+    const u = this.contextUsage;
+    if (!u || typeof u.percent !== 'number') {
+      this.ctxRing.hidden = true;
+      this.ctxRing.textContent = '';
+      return;
+    }
+    this.ctxRing.hidden = false;
+    const pct = Math.max(0, Math.min(100, u.percent));
+    const r = 9;
+    const c = 2 * Math.PI * r;
+    const offset = c * (1 - pct / 100);
+    const tone = pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'ok';
+    this.ctxRing.dataset.tone = tone;
+    this.ctxRing.title = `コンテキスト使用率: ${pct}%${u.approx ? ' (概算)' : ''}`;
+    this.ctxRing.setAttribute('aria-label', this.ctxRing.title);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'ctx-svg');
+    const track = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    track.setAttribute('cx', '12'); track.setAttribute('cy', '12'); track.setAttribute('r', String(r));
+    track.setAttribute('class', 'ctx-track');
+    const fill = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    fill.setAttribute('cx', '12'); fill.setAttribute('cy', '12'); fill.setAttribute('r', String(r));
+    fill.setAttribute('class', 'ctx-fill');
+    fill.setAttribute('stroke-dasharray', c.toFixed(2));
+    fill.setAttribute('stroke-dashoffset', offset.toFixed(2));
+    svg.append(track, fill);
+    const lbl = document.createElement('span');
+    lbl.className = 'ctx-pct';
+    lbl.textContent = `${Math.round(pct)}%`;
+    this.ctxRing.replaceChildren(svg, lbl);
+  }
+
+  async launchModelPicker() {
+    if (!this.room || !this.pane) return;
+    const seq = this.pickerSeq;
+    const cli = this.cli || '';
+    if (cli !== 'agy') await this.pane.submitChat('/model');
+    this.pane.startPicker({ cli, seq });
+  }
+
+  hideComposerPopup() {
+    if (!this.composerPopup) return;
+    this.composerPopup.hidden = true;
+    this.composerPopup.textContent = '';
+    this._popupKind = '';
+  }
+
+  async fetchChoices(cli) {
+    this._choicesCache = this._choicesCache || {};
+    const cached = this._choicesCache[cli];
+    if (cached && Date.now() - cached.at < 30000) return cached.data;
+    try {
+      const qs = new URLSearchParams({ cli: cli || 'claude' });
+      if (this.room) qs.set('room', this.room);
+      const res = await fetch(`api/choices?${qs.toString()}`);
+      if (res.ok) {
+        const data = await res.json();
+        this._choicesCache[cli] = { at: Date.now(), data };
+        return data;
+      }
+    } catch {}
+    const fallbackModels = (typeof SHARED_MODEL_OPTIONS !== 'undefined' && SHARED_MODEL_OPTIONS[cli]) || [];
+    const fallbackEfforts = (typeof SHARED_EFFORT_OPTIONS !== 'undefined' && SHARED_EFFORT_OPTIONS[cli]) || ['low', 'medium', 'high'];
+    return { cli, models: fallbackModels, efforts: fallbackEfforts };
+  }
+
+  async toggleModelPopup() {
+    if (!this.composerPopup) return;
+    if (!this.composerPopup.hidden && this._popupKind === 'model') {
+      this.hideComposerPopup();
+      return;
+    }
+    this._popupKind = 'model';
+    this.composerPopup.textContent = '';
+    const cli = this.cli || 'claude';
+    const data = await this.fetchChoices(cli);
+    const presets = Array.isArray(data.models) ? data.models : [];
+    for (const item of presets) {
+      const m = typeof item === 'string' ? item : item.id;
+      const label = typeof item === 'string' ? item : (item.label || item.id);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'composer-popup-item' + (this.model === m ? ' active' : '');
+      b.textContent = label;
+      b.onclick = async () => {
+        this.hideComposerPopup();
+        await this.pane.submitChat(`/model ${m}`);
+      };
+      this.composerPopup.appendChild(b);
+    }
+    const sep = chatDiv('composer-popup-sep');
+    const picker = document.createElement('button');
+    picker.type = 'button';
+    picker.className = 'composer-popup-item';
+    picker.textContent = 'CLI ピッカーを開く…';
+    picker.onclick = () => { this.hideComposerPopup(); this.launchModelPicker(); };
+    this.composerPopup.append(sep, picker);
+    this.composerPopup.hidden = false;
+  }
+
+  async toggleEffortPopup() {
+    if (!this.composerPopup) return;
+    if (!this.composerPopup.hidden && this._popupKind === 'effort') {
+      this.hideComposerPopup();
+      return;
+    }
+    this._popupKind = 'effort';
+    this.composerPopup.textContent = '';
+    const cli = this.cli || 'claude';
+    const data = await this.fetchChoices(cli);
+    const levels = Array.isArray(data.efforts) && data.efforts.length ? data.efforts : ['low', 'medium', 'high', 'max'];
+    for (const lvl of levels) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'composer-popup-item' + (this.effort === lvl ? ' active' : '');
+      b.textContent = lvl;
+      b.onclick = async () => {
+        this.hideComposerPopup();
+        await this.pane.submitChat(`/effort ${lvl}`);
+      };
+      this.composerPopup.appendChild(b);
+    }
+    this.composerPopup.hidden = false;
+  }
+
+  async abortTurn() {
+    if (!this.room || !this.pane) return;
+    const target = this.pane.captureTarget?.() || { room: this.room, sessionRef: this.pane.sessionRef };
+    if (!target.room || !target.sessionRef) return;
+    try {
+      await fetch('api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: target.room, session_ref: target.sessionRef, keys: 'Escape' }),
+      });
+      this.showComposerNote('中断 (Esc) を送信しました');
+    } catch {
+      this.showComposerNote('中断の送信に失敗しました');
+    }
+  }
+
+  updateSlashMenu() {
+    const val = this.input.value;
+    if (!val.startsWith('/') || /\s/.test(val)) { this.hideSlashMenu(); return; }
+    const q = val.slice(1).toLowerCase();
+    const list = SLASH_COMMANDS[this.cli] || SLASH_COMMANDS.claude;
+    this.slashItems = list.filter(([cmd]) => cmd.slice(1).toLowerCase().includes(q));
+    if (!this.slashItems.length) { this.hideSlashMenu(); return; }
+    this.slashIndex = Math.min(this.slashIndex, this.slashItems.length - 1);
+    this.renderSlashMenu();
+  }
+
+  renderSlashMenu() {
+    this.slashMenu.textContent = '';
+    this.slashMenu.hidden = false;
+    this.slashItems.forEach(([cmd, desc], idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = idx === this.slashIndex ? 'slash-item active' : 'slash-item';
+      const c = document.createElement('span');
+      c.className = 'slash-cmd';
+      c.textContent = cmd;
+      const d = document.createElement('span');
+      d.className = 'slash-desc';
+      d.textContent = desc;
+      btn.append(c, d);
+      btn.onclick = () => this.pickSlash(idx);
+      this.slashMenu.append(btn);
+    });
+  }
+
+  moveSlash(delta) {
+    if (!this.slashItems.length) return;
+    this.slashIndex = (this.slashIndex + delta + this.slashItems.length) % this.slashItems.length;
+    this.renderSlashMenu();
+  }
+
+  pickSlash(idx) {
+    const item = this.slashItems[idx];
+    if (!item) return;
+    this.input.value = `${item[0]} `;
+    this.autosize();
+    this.hideSlashMenu();
+    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+  }
+
+  hideSlashMenu() {
+    this.slashMenu.hidden = true;
+    this.slashMenu.textContent = '';
+    this.slashItems = [];
+    this.slashIndex = 0;
+  }
+
+  shouldDeferFollowup() {
+    return Boolean(
+      this.pendingAction ||
+      this._respondingActionId ||
+      (Date.now() - this._lastActionRespondedAt < 1200) ||
+      (this.cli === 'agy' && this.openTurn)
+    );
+  }
+
+  isBusyForFollowup() {
+    return Boolean(
+      this.openTurn ||
+      this.pendingAction ||
+      this._respondingActionId ||
+      (Date.now() - this._lastActionRespondedAt < 1200)
+    );
+  }
+
+  trackSentFollowup(text) {
+    if (!this.pendingFollowups) this.pendingFollowups = [];
+    if (!this._followupSeq) this._followupSeq = 0;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    if (this.pendingFollowups.some(it => it.text === trimmed && it.state !== 'unsettled')) return null;
+    const item = {
+      id: ++this._followupSeq,
+      text: trimmed,
+      state: 'sending',
+      sawAiReply: false,
+      timer: null,
+      node: null,
+      badge: null,
+      resendBtn: null,
+    };
+    item.node = this._buildQueuedNode(item);
+    this.pendingFollowups.push(item);
+    this.log.append(item.node);
+    item.timer = setTimeout(() => {
+      if (!this.openTurn && this.pendingFollowups.includes(item) && item.state === 'sending') {
+        this.markFollowupUnsettled(item);
+      }
+    }, 2500);
+    return item;
+  }
+
+  _buildQueuedNode(item) {
+    const m = chatDiv('cmsg me queued');
+    m.dataset.n = '1';
+    m.dataset.qtext = item.text;
+    const bubble = chatDiv('bubble-body');
+    const badge = document.createElement('span');
+    badge.className = 'queued-badge';
+    badge.textContent = '次に送信';
+    bubble.append(badge);
+    chatText(bubble, item.text);
+    const acts = chatDiv('queued-actions');
+    const resendBtn = document.createElement('button');
+    resendBtn.type = 'button';
+    resendBtn.className = 'queued-btn resend';
+    resendBtn.textContent = '再送';
+    resendBtn.hidden = true;
+    resendBtn.onclick = () => this.resendFollowup(item.id);
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'queued-btn cancel';
+    cancelBtn.textContent = '取消';
+    cancelBtn.onclick = () => this.removeFollowup(item.id);
+    acts.append(resendBtn, cancelBtn);
+    m.append(bubble, acts);
+    item.badge = badge;
+    item.resendBtn = resendBtn;
+    return m;
+  }
+
+  enqueueFollowup(text) {
+    if (!this.pendingFollowups) this.pendingFollowups = [];
+    if (!this._followupSeq) this._followupSeq = 0;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return null;
+    if (this.pendingFollowups.some(it => it.text === trimmed && it.state !== 'unsettled')) return null;
+    const item = {
+      id: ++this._followupSeq,
+      text: trimmed,
+      state: 'queued',
+      sawAiReply: false,
+      timer: null,
+      node: null,
+      badge: null,
+      resendBtn: null,
+    };
+    item.node = this._buildQueuedNode(item);
+    this.pendingFollowups.push(item);
+    this.log.append(item.node);
+    this.scheduleFollowupFlush(400);
+    return item;
+  }
+
+  // Queued entries read back from the CLI log are display-only: the CLI already holds them,
+  // so sending them again would replay old prompts into the room on every reload.
+  addQueuedBubble(text) {
+    if (!this.pendingFollowups) this.pendingFollowups = [];
+    if (!this._followupSeq) this._followupSeq = 0;
+    const trimmed = String(text || '').trim();
+    if (!trimmed) return;
+    if (this.pendingFollowups.some(it => it.text === trimmed && it.state !== 'unsettled')) return;
+    const item = {
+      id: ++this._followupSeq,
+      text: trimmed,
+      state: 'logged',
+      sawAiReply: false,
+      timer: null,
+      node: null,
+      badge: null,
+      resendBtn: null,
+    };
+    item.node = this._buildQueuedNode(item);
+    item.node.querySelector('.queued-actions')?.remove();
+    this.pendingFollowups.push(item);
+    this.log.append(item.node);
+  }
+
+  removeFollowup(id) {
+    const idx = this.pendingFollowups.findIndex(it => it.id === id);
+    if (idx < 0) return;
+    const [item] = this.pendingFollowups.splice(idx, 1);
+    if (item.timer) clearTimeout(item.timer);
+    if (item.node) item.node.remove();
+  }
+
+  markFollowupUnsettled(item) {
+    if (!item || !this.pendingFollowups.includes(item)) return;
+    if (item.timer) { clearTimeout(item.timer); item.timer = null; }
+    item.state = 'unsettled';
+    if (item.node) item.node.classList.add('is-unsettled');
+    if (item.badge) {
+      item.badge.textContent = '未確認';
+      item.badge.classList.add('is-unsettled');
+    }
+    if (item.resendBtn) item.resendBtn.hidden = false;
+  }
+
+  async resendFollowup(id) {
+    const item = this.pendingFollowups.find(it => it.id === id);
+    if (!item) return;
+    if (item.timer) { clearTimeout(item.timer); item.timer = null; }
+    item.state = 'queued';
+    item.sawAiReply = false;
+    if (item.node) item.node.classList.remove('is-unsettled');
+    if (item.badge) {
+      item.badge.textContent = '次に送信';
+      item.badge.classList.remove('is-unsettled');
+    }
+    if (item.resendBtn) item.resendBtn.hidden = true;
+    await this.flushFollowups();
+  }
+
+  scheduleFollowupFlush(delayMs = 300) {
+    if (this._actionCooldownTimer) clearTimeout(this._actionCooldownTimer);
+    this._actionCooldownTimer = setTimeout(() => {
+      this._actionCooldownTimer = null;
+      this.flushFollowups();
+    }, delayMs);
+  }
+
+  async flushFollowups() {
+    if (this._flushingFollowups || !this.room || !this.pane?.submitChat) return;
+    const next = this.pendingFollowups.find(it => it.state === 'queued');
+    if (!next) return;
+    if (this.isBusyForFollowup()) {
+      if (!this.openTurn && !this.pendingAction && !this._respondingActionId) {
+        const wait = Math.max(100, 1200 - (Date.now() - this._lastActionRespondedAt));
+        this.scheduleFollowupFlush(wait);
+      }
+      return;
+    }
+    this._flushingFollowups = true;
+    next.state = 'sending';
+    if (next.badge) next.badge.textContent = '送信中…';
+    let ok = false;
+    try {
+      ok = await this.pane.submitChat(next.text);
+    } catch {
+      ok = false;
+    } finally {
+      this._flushingFollowups = false;
+    }
+    if (!this.pendingFollowups.includes(next)) return;
+    if (!ok) {
+      this.markFollowupUnsettled(next);
+      return;
+    }
+    next.timer = setTimeout(() => {
+      if (!this.openTurn && this.pendingFollowups.includes(next) && next.state === 'sending') {
+        this.markFollowupUnsettled(next);
+      }
+    }, 2500);
+  }
+
+  settleFollowupsOnTurnEnd() {
+    for (const item of [...this.pendingFollowups]) {
+      if (item.state === 'sending' && item.sawAiReply) {
+        this.markFollowupUnsettled(item);
+      }
+    }
+    if (this.pendingFollowups.some(it => it.state === 'queued')) {
+      this.flushFollowups();
+    }
+  }
+
+  resolveQueuedBubble(text) {
+    if (!this.pendingFollowups?.length) return;
+    const norm = String(text || '').trim();
+    const stripPlan = s => s.replace(/^\/plan\s+/, '').trim();
+    const idx = this.pendingFollowups.findIndex(it => {
+      const q = it.text.trim();
+      return q === norm || stripPlan(q) === stripPlan(norm);
+    });
+    if (idx < 0) return;
+    const [item] = this.pendingFollowups.splice(idx, 1);
+    if (item.timer) clearTimeout(item.timer);
+    if (item.node) item.node.remove();
+  }
+
+  shouldShowThinking() {
+    if (this.unbound) return false;
+    if (this.pendingAction || this.needsTerminal) return false;
+    return Boolean(this.openTurn || this.roomState === 'working' || this._awaitingTurnStart);
+  }
+
+  syncThinkingIndicator(opts = {}) {
+    if (this.shouldShowThinking()) this.showThinkingIndicator(opts);
+    else this.clearThinkingIndicator();
+  }
+
+  setRoomState(state) {
+    const prev = this.roomState;
+    const next = typeof state === 'string' ? state : '';
+    if (prev === 'working' && next && next !== 'working') {
+      this._awaitingTurnStart = false;
+      if (next === 'idle') this.openTurn = false;
+    } else if (next === 'approval') {
+      this._awaitingTurnStart = false;
+    }
+    this.roomState = next;
+    this.syncThinkingIndicator();
+  }
+
+  showThinkingIndicator({ scrollIfAtEnd = true } = {}) {
+    const stick = scrollIfAtEnd && this.atEnd();
+    let el = this._thinkingNode;
+    if (!el) {
+      el = chatDiv('chat-thinking-indicator');
+      el.setAttribute('aria-live', 'polite');
+      const label = document.createElement('span');
+      label.className = 'chat-thinking-label';
+      label.textContent = '∿ 考え中';
+      const dots = document.createElement('span');
+      dots.className = 'chat-thinking-dots';
+      dots.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 3; i += 1) {
+        const dot = document.createElement('span');
+        dot.className = 'chat-thinking-dot';
+        dots.append(dot);
+      }
+      el.append(label, dots);
+      this._thinkingNode = el;
+    }
+    if (el.parentElement !== this.log || this.log.lastElementChild !== el) {
+      if (el.parentElement === this.log) el.remove();
+      this.log.append(el);
+    }
+    if (stick) this.scrollToEnd();
+  }
+
+  clearThinkingIndicator() {
+    if (this._thinkingNode) {
+      this._thinkingNode.remove();
+      this._thinkingNode = null;
+    }
+  }
+
+  clearProvisionalAsk() {
+    if (this._provisionalAskNode) {
+      this._provisionalAskNode.remove();
+      this._provisionalAskNode = null;
+    }
+  }
+
+  addActionAnsweredBubble(label, action = null) {
+    if (!label) return;
+    this.clearProvisionalAsk();
+    const targetBody = (this.turn && this.turnBody && this.turnBody.parentElement === this.turn) ? this.turnBody : null;
+    if (targetBody) {
+      const m = chatDiv('ask-history-blk action-answered is-provisional');
+      const head = chatDiv('ask-history-head');
+      const st = document.createElement('span');
+      st.className = 'ask-history-st';
+      st.append(chatIcon('ok', 'ci'));
+      const qText = action?.questions?.[0]?.question || '質問';
+      head.append(st, chatDiv('ask-history-q', qText));
+      const ansRow = chatDiv('ask-history-answer');
+      const badge = document.createElement('span');
+      badge.className = 'answered-badge';
+      badge.textContent = '回答済み';
+      const txt = document.createElement('span');
+      txt.className = 'ask-history-ans-text';
+      txt.textContent = label;
+      ansRow.append(badge, txt);
+      m.append(head, ansRow);
+      this._provisionalAskNode = m;
+      targetBody.append(m);
+      return;
+    }
+    const m = chatDiv('cmsg me action-answered is-provisional');
+    m.dataset.n = '1';
+    const bubble = chatDiv('bubble-body');
+    const badge = document.createElement('span');
+    badge.className = 'answered-badge';
+    badge.textContent = '回答済み';
+    bubble.append(badge);
+    chatText(bubble, label);
+    m.append(bubble);
+    this._provisionalAskNode = m;
+    this.log.append(m);
+  }
+
+  async openLocalFile(fileUrl) {
+    try {
+      const r = await fetch('api/open-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: fileUrl }),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        this.showComposerNote(d.error || 'ファイルを開けませんでした');
+      }
+    } catch {
+      this.showComposerNote('ファイルを開けませんでした');
+    }
+  }
+
+  async openViewer(path) {
+    if (!this.room) return;
+    this.viewer.hidden = false;
+    this.node.classList.add('has-viewer');
+    this.viewerTitle.textContent = path.split('/').pop() || path;
+    this.viewerBody.textContent = '読み込み中…';
+    try {
+      const r = await fetch(`api/chat/file?room=${encodeURIComponent(this.room)}&path=${encodeURIComponent(path)}`);
+      const d = await r.json();
+      if (!r.ok) { this.viewerBody.textContent = d.error || '読み込めませんでした'; return; }
+      this.viewerData = d;
+      this.viewerMode = 'rendered';
+      this.renderViewer();
+    } catch {
+      this.viewerBody.textContent = '読み込めませんでした';
+    }
+  }
+
+  renderViewer() {
+    const d = this.viewerData;
+    if (!d) return;
+    this.viewerTitle.textContent = d.name || '';
+    const isSource = this.viewerMode === 'source';
+    const nextLabel = isSource ? '表示に切り替え' : 'ソース表示に切り替え';
+    this.viewerToggle.title = nextLabel;
+    this.viewerToggle.setAttribute('aria-label', nextLabel);
+    this.viewerToggle.classList.toggle('active', isSource);
+    this.viewerBody.textContent = '';
+    if (isSource) {
+      const pre = document.createElement('pre');
+      pre.className = 'viewer-source';
+      const code = document.createElement('code');
+      code.textContent = d.content || '';
+      pre.append(code);
+      this.viewerBody.append(pre);
+      return;
+    }
+    if (d.ext === '.html' || d.ext === '.htm') {
+      const frame = document.createElement('iframe');
+      frame.className = 'viewer-frame';
+      frame.setAttribute('sandbox', '');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.srcdoc = d.sanitizedHtml ?? '';
+      this.viewerBody.append(frame);
+      return;
+    }
+    const md = chatDiv('ctext viewer-md');
+    renderMarkdown(md, d.content || '');
+    this.viewerBody.append(md);
+  }
+
+  closeViewer() {
+    this.viewer.hidden = true;
+    this.node.classList.remove('has-viewer');
+    this.viewerData = null;
+    this.viewerBody.textContent = '';
+  }
+
+  insertPrefix(sym) {
+    const v = this.input.value;
+    this.input.value = v && !/\s$/.test(v) ? `${v} ${sym}` : `${v}${sym}`;
+    this.autosize();
+    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+  }
+
+  setPendingAction(action) {
+    if (action && action.id && this.answeredActionIds.has(action.id)) {
+      action = null;
+    }
+    this.pendingAction = action || null;
+    if (this.pendingAction) {
+      this._awaitingTurnStart = false;
+    }
+    this.renderPendingAction();
+    this.syncThinkingIndicator();
+  }
+
+  _choiceDisplayLabel(choice, text = '', clickedBtn = null) {
+    if (choice === 'custom') return text || 'その他';
+    if (choice === 'yes') return 'はい';
+    if (choice === 'no') return 'いいえ';
+    if (choice === 'always') return '常に許可';
+    if (clickedBtn) {
+      const lbl = clickedBtn.querySelector?.('.choice-label')?.textContent?.trim();
+      if (lbl) return `${choice}. ${lbl}`;
+    }
+    return choice;
+  }
+
+  async respondAction(actionId, choice, text = '', clickedBtn = null) {
+    if (!this.room || !this.pane?.respondChatAction) return false;
+    if (this._respondingActionId && this._respondingActionId === actionId) return false;
+    this._respondingActionId = actionId || '__active__';
+    const controls = [...this.actionDock.querySelectorAll('button, input')];
+    for (const c of controls) c.disabled = true;
+    const targetBtn = clickedBtn || this.actionDock.querySelector(`[data-choice="${choice}"]`);
+    if (targetBtn) targetBtn.classList.add('is-selected');
+    let sendingNote = this.actionDock.querySelector('.action-sending-note');
+    if (!sendingNote) {
+      sendingNote = chatDiv('action-sending-note', '送信中…');
+      this.actionDock.append(sendingNote);
+    }
+    try {
+      const res = await this.pane.respondChatAction(actionId, choice, text);
+      if (res && (res.ok || res.stale)) {
+        if (actionId) this.answeredActionIds.add(actionId);
+        this._lastActionRespondedAt = Date.now();
+        const label = this._choiceDisplayLabel(choice, text, targetBtn);
+        const prevAction = this.pendingAction;
+        this._awaitingTurnStart = true;
+        this.setPendingAction(null);
+        this.addActionAnsweredBubble(label, prevAction);
+        this.syncThinkingIndicator();
+        this.scheduleFollowupFlush(1250);
+        return true;
+      } else {
+        if (targetBtn) targetBtn.classList.remove('is-selected');
+        if (sendingNote) sendingNote.remove();
+        for (const c of controls) c.disabled = false;
+        this.showComposerNote(res?.error || '応答送信に失敗しました');
+        return false;
+      }
+    } finally {
+      this._respondingActionId = null;
+    }
+  }
+
+  renderPendingAction() {
+    const act = this.pendingAction;
+    this.actionDock.textContent = '';
+    if (!act) { this.actionDock.hidden = true; return; }
+    this.actionDock.hidden = false;
+    if (act.kind === 'question') {
+      const qs = act.questions || [];
+      const first = qs[0] || {};
+      const head = chatDiv('action-head');
+      head.append(chatDiv('action-title', first.question || '質問に回答してください'));
+      const askRoomBtn = chatButton('chat', 'ルームで聞く', 'cb action-ask-room');
+      askRoomBtn.onclick = () => { if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true }); };
+      head.append(askRoomBtn);
+      this.actionDock.append(head);
+      if (act.mode === 'choices' && Array.isArray(first.options) && first.options.length) {
+        const list = chatDiv('choice-cards is-vertical');
+        first.options.forEach((opt, idx) => {
+          const labelText = opt.label || '';
+          const isRec = /推奨|recommended|おすすめ/i.test(labelText) || /推奨|recommended|おすすめ/i.test(opt.description || '');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'choice-card' + (isRec ? ' is-rec' : '');
+          const num = document.createElement('span');
+          num.className = 'choice-num';
+          num.textContent = String(idx + 1);
+          const body = chatDiv('choice-body');
+          const lblEl = chatDiv('choice-label');
+          if (isRec) lblEl.append(chatIcon('star', 'ci choice-rec-star'));
+          lblEl.append(labelText);
+          body.append(lblEl);
+          if (opt.description) body.append(chatDiv('choice-desc', opt.description));
+          btn.dataset.choice = String(idx + 1);
+          btn.append(num, body);
+          btn.onclick = () => this.respondAction(act.id, String(idx + 1), '', btn);
+          list.append(btn);
+        });
+        this.actionDock.append(list);
+      } else {
+        const bar = chatDiv('action-bar');
+        const note = chatDiv('action-note', qs.length > 1 ? `質問が ${qs.length} 件あります` : '自由記述または複数選択です');
+        const termBtn = chatButton('term', '端末で回答', 'cb');
+        termBtn.onclick = () => this.pane.setChatPref('term');
+        bar.append(note, termBtn);
+        this.actionDock.append(bar);
+      }
+      const freeRow = chatDiv('dock-free-row');
+      const freeInput = document.createElement('input');
+      freeInput.type = 'text';
+      freeInput.className = 'dock-free-input';
+      freeInput.placeholder = 'その他（自分で書く）— 端末へ移らずこのまま 1 行で回答…';
+      const freeSend = chatButton('send', '送信', 'cb send');
+      const sendCustom = () => {
+        const val = freeInput.value.trim();
+        if (val) this.respondAction(act.id, 'custom', val);
+      };
+      freeSend.onclick = sendCustom;
+      freeInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendCustom(); }
+      });
+      freeRow.append(freeInput, freeSend);
+      this.actionDock.append(freeRow);
+      return;
+    }
+    if (act.kind === 'plan_approval') {
+      const head = chatDiv('action-head');
+      head.append(chatDiv('action-title', act.summary || 'プランを承認しますか？'));
+      const bar = chatDiv('action-bar');
+      const yesBtn = document.createElement('button');
+      yesBtn.type = 'button';
+      yesBtn.className = 'action-btn primary';
+      yesBtn.textContent = 'はい';
+      yesBtn.dataset.choice = 'yes';
+      yesBtn.onclick = () => this.respondAction(act.id, 'yes', '', yesBtn);
+      const noBtn = document.createElement('button');
+      noBtn.type = 'button';
+      noBtn.className = 'action-btn';
+      noBtn.textContent = 'いいえ';
+      noBtn.dataset.choice = 'no';
+      noBtn.onclick = () => this.respondAction(act.id, 'no', '', noBtn);
+      const termBtn = chatButton('term', 'ターミナルで選ぶ', 'cb');
+      termBtn.onclick = () => this.pane.setChatPref('term');
+      bar.append(yesBtn, noBtn, termBtn);
+      this.actionDock.append(head, bar);
+      return;
+    }
+    if (act.kind === 'permission_approval') {
+      const head = chatDiv('action-head');
+      if (act.tool) {
+        const pill = document.createElement('span');
+        pill.className = 'action-tool-pill';
+        pill.textContent = act.tool;
+        head.append(pill);
+      }
+      head.append(chatDiv('action-title', act.summary || '実行を許可しますか？'));
+      const bar = chatDiv('action-bar');
+      const yesBtn = document.createElement('button');
+      yesBtn.type = 'button';
+      yesBtn.className = 'action-btn primary';
+      yesBtn.textContent = 'はい';
+      yesBtn.dataset.choice = 'yes';
+      yesBtn.onclick = () => this.respondAction(act.id, 'yes', '', yesBtn);
+      const noBtn = document.createElement('button');
+      noBtn.type = 'button';
+      noBtn.className = 'action-btn';
+      noBtn.textContent = 'いいえ';
+      noBtn.dataset.choice = 'no';
+      noBtn.onclick = () => this.respondAction(act.id, 'no', '', noBtn);
+      const termBtn = chatButton('term', 'ターミナルで選ぶ', 'cb');
+      termBtn.onclick = () => this.pane.setChatPref('term');
+      bar.append(yesBtn, noBtn, termBtn);
+      this.actionDock.append(head, bar);
+    }
+  }
+
+  setUnbound(value) {
+    if (this.unbound === value) return;
+    this.unbound = value;
+    this.pane.applyView();
+  }
+
+  setNeedsTerminal(on) {
+    this.needsTerminal = Boolean(on);
+    this.banner.hidden = !on || Boolean(this.pendingAction);
+    this.syncThinkingIndicator();
+  }
+
+  clear() {
+    this.log.textContent = '';
+    this.turn = null;
+    this.toolGroup = null;
+    this.tools = new Map();
+    for (const item of this.pendingFollowups || []) {
+      if (item.timer) clearTimeout(item.timer);
+    }
+    this.pendingFollowups = [];
+    this.answeredActionIds?.clear?.();
+    this._lastActionRespondedAt = 0;
+    if (this._actionCooldownTimer) { clearTimeout(this._actionCooldownTimer); this._actionCooldownTimer = null; }
+    this._awaitingTurnStart = false;
+    this.roomState = '';
+    this.needsTerminal = false;
+    this.clearThinkingIndicator();
+    this.clearProvisionalAsk();
+    this.count = 0;
+    this._userScrolledUp = false;
+    this._lastScrollTop = 0;
+    this._suppressScrollDetect = false;
+    this.pane?.updateLatestBtn?.(false);
+  }
+
+  atEnd() {
+    if (this._userScrolledUp) return false;
+    return this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight <= 48;
+  }
+
+  scrollToEnd() {
+    this._userScrolledUp = false;
+    this._suppressScrollDetect = true;
+    this.log.scrollTop = this.log.scrollHeight;
+    this._lastScrollTop = this.log.scrollTop;
+    this._suppressScrollDetect = false;
+    this.pane?.updateLatestBtn?.(false);
+  }
+
+  add(events) {
+    const stick = this.atEnd() || !this.count;
+    const prevScrollTop = this.log.scrollTop;
+    for (const ev of events) this.addOne(ev);
+    this.syncThinkingIndicator({ scrollIfAtEnd: false });
+    let trimmedH = 0;
+    while (this.count > CHAT_EVENT_MAX && this.log.firstChild) {
+      const beforeH = this.log.scrollHeight;
+      this.count -= Number(this.log.firstChild.dataset.n || 1);
+      this.log.firstChild.remove();
+      if (!stick) trimmedH += Math.max(0, beforeH - this.log.scrollHeight);
+    }
+    if (stick) {
+      this.scrollToEnd();
+    } else {
+      const targetTop = Math.max(0, prevScrollTop - trimmedH);
+      if (this.log.scrollTop !== targetTop) {
+        this._suppressScrollDetect = true;
+        this.log.scrollTop = targetTop;
+        this._lastScrollTop = this.log.scrollTop;
+        this._suppressScrollDetect = false;
+      }
+      if (events.length) this.pane?.updateLatestBtn?.(!this.atEnd());
+    }
+  }
+
+  aiTurn(ev) {
+    if (!this.turn) {
+      this.turn = chatDiv('cmsg ai');
+      this.turn.dataset.n = '0';
+      this.toolGroup = null;
+      this.aiHead = chatDiv('ai-head');
+      this.aiStar = document.createElement('span');
+      this.aiStar.className = 'ai-star';
+      this.aiWho = document.createElement('span');
+      this.aiWho.className = 'ai-who';
+      this.aiTime = document.createElement('span');
+      this.aiTime.className = 'meta';
+      this.aiHead.append(this.aiStar, this.aiWho);
+      this.turnBody = chatDiv('cbody');
+      const acts = chatDiv('acts');
+      const copy = chatButton('copy', '本文をコピー', 'cb chat-copy');
+      acts.append(this.aiTime, copy);
+      this.turn.append(this.aiHead, this.turnBody, acts);
+      this.log.append(this.turn);
+    }
+    const brand = cliBrandInfo(ev.cli || this.cli);
+    if (this.aiHead) this.aiHead.className = `ai-head ${brand.cls}`;
+    if (this.aiStar && this.aiStar.dataset.icon !== brand.icon) {
+      this.aiStar.dataset.icon = brand.icon;
+      this.aiStar.textContent = '';
+      this.aiStar.append(chatIcon(brand.icon, 'ci'));
+    }
+    if (this.aiWho) this.aiWho.textContent = brand.label;
+    if (this.aiTime) {
+      const meta = formatAiFooterMeta(ev.at, ev.model || this.model);
+      if (meta) this.aiTime.textContent = meta;
+    }
+    this.turn.dataset.n = String(Number(this.turn.dataset.n) + 1);
+    return this.turnBody;
+  }
+
+  ensureToolGroup(body) {
+    if (!this.toolGroup || this.toolGroup.parentElement !== body) {
+      this.toolGroup = this.block('tool-group st-ok', chatIcon('ok'), ['作業 0 件']);
+      body.append(this.toolGroup);
+    }
+    return this.toolGroup;
+  }
+
+  settleRunningTools() {
+    const groups = new Set(this.log.querySelectorAll('.tool-group.st-run'));
+    for (const item of this.log.querySelectorAll('.tool-group > .body > details.blk.st-run')) {
+      item.classList.remove('st-run', 'st-ng');
+      item.classList.add('st-ok');
+      const st = item.querySelector(':scope > summary .st');
+      if (st) st.replaceChildren(chatIcon('ok'));
+      const group = item.closest('.tool-group');
+      if (group) groups.add(group);
+    }
+    for (const item of this.log.querySelectorAll('details.blk.bang-blk.st-run')) {
+      item.classList.remove('st-run', 'st-ng');
+      item.classList.add('st-ok');
+      const st = item.querySelector(':scope > summary .st');
+      if (st) st.replaceChildren(chatIcon('ok'));
+    }
+    for (const group of groups) this.updateToolGroup(group);
+  }
+
+  updateToolGroup(group) {
+    if (!group) return;
+    const items = [...group.querySelectorAll('.body > details.blk')];
+    const n = items.length;
+    const lbl = group.querySelector(':scope > summary .lbl');
+    if (lbl) lbl.textContent = `作業 ${n} 件`;
+    const running = items.filter(el => el.classList.contains('st-run'));
+    const hasRun = running.length > 0;
+    const hasNg = items.some(el => el.classList.contains('st-ng'));
+    const state = hasRun ? 'run' : hasNg ? 'ng' : 'ok';
+    group.classList.remove('st-run', 'st-ok', 'st-ng');
+    group.classList.add(`st-${state}`);
+    const st = group.querySelector(':scope > summary .st');
+    if (st) st.replaceChildren(chatIcon(state));
+    let liveBox = group.querySelector(':scope > .tool-live-8');
+    if (hasRun) {
+      const activeTool = running[running.length - 1];
+      const titleText = activeTool.querySelector('summary .lbl')?.textContent || '';
+      const bodyText = activeTool.querySelector('.body')?.textContent || '';
+      const lines = [titleText ? `> ${titleText}` : '', ...bodyText.split('\n').filter(Boolean)].filter(Boolean).slice(-8);
+      if (!liveBox) {
+        liveBox = chatDiv('tool-live-8');
+        group.append(liveBox);
+      }
+      liveBox.textContent = '';
+      const pre = chatDiv('tool-live-lines', lines.join('\n'));
+      const foot = chatDiv('tool-live-foot');
+      foot.append(document.createTextNode('∿ 考え中…'));
+      liveBox.append(pre, foot);
+    } else if (liveBox) {
+      liveBox.remove();
+    }
+  }
+
+  block(cls, icon, label, open = false) {
+    const d = document.createElement('details');
+    d.className = `blk ${cls}`;
+    d.open = open;
+    const s = document.createElement('summary');
+    const st = document.createElement('span');
+    st.className = 'st';
+    st.append(icon);
+    const lbl = document.createElement('span');
+    lbl.className = 'lbl';
+    lbl.append(...label);
+    s.append(st, lbl, chatIcon('chev', 'ci chev'));
+    const body = chatDiv('body');
+    d.append(s, body);
+    return d;
+  }
+
+  addOne(ev) {
+    this.count += 1;
+    if (ev.kind === 'picker_done') {
+      return;
+    }
+    if (ev.kind === 'queued') {
+      this.addQueuedBubble(ev.text || '');
+      return;
+    }
+    if (ev.kind === 'user') {
+      this.settleRunningTools();
+      this.clearProvisionalAsk();
+      this.resolveQueuedBubble(ev.text || '');
+      this.turn = null;
+      this.toolGroup = null;
+      const m = chatDiv('cmsg me');
+      m.dataset.n = '1';
+      const bubble = chatDiv('bubble-body');
+      chatText(bubble, ev.text);
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = chatTime(ev.at);
+      m.append(bubble, meta);
+      this.log.append(m);
+      return;
+    }
+    if (ev.kind === 'status') {
+      this.settleRunningTools();
+      this.turn = null;
+      this.toolGroup = null;
+      const label = ev.status === 'compacted' ? '― 会話を圧縮しました ―' : `― ${ev.text || 'エラー'} ―`;
+      const s = chatDiv('chat-status', label);
+      s.dataset.n = '1';
+      this.log.append(s);
+      return;
+    }
+    const body = this.aiTurn(ev);
+    if (ev.kind === 'assistant') {
+      if (!this.openTurn) this._awaitingTurnStart = false;
+      for (const item of this.pendingFollowups) {
+        if (item.state === 'sending') item.sawAiReply = true;
+      }
+      this.settleRunningTools();
+      this.clearProvisionalAsk();
+      this.toolGroup = null;
+      for (const prev of body.querySelectorAll('.chat-final-result, .chat-final-input, .chat-final-failed')) {
+        prev.classList.remove('chat-final-result', 'chat-final-input', 'chat-final-failed');
+      }
+      const box = chatDiv('ctext');
+      box.dataset.raw = ev.text;
+      renderMarkdown(box, ev.text);
+      const lastLine = [...box.querySelectorAll('.chat-line')].pop();
+      if (lastLine) {
+        const t = lastLine.textContent.trim();
+        if (/^result:/i.test(t)) lastLine.classList.add('chat-final-result');
+        else if (/^needs input:/i.test(t)) lastLine.classList.add('chat-final-input');
+        else if (/^failed:/i.test(t)) lastLine.classList.add('chat-final-failed');
+      }
+      body.append(box);
+    } else if (ev.kind === 'ask_history') {
+      this.settleRunningTools();
+      this.toolGroup = null;
+      const node = buildAskHistoryNode(ev);
+      if (this._provisionalAskNode && this._provisionalAskNode.parentElement === body) {
+        this._provisionalAskNode.replaceWith(node);
+        this._provisionalAskNode = null;
+      } else {
+        this.clearProvisionalAsk();
+        body.append(node);
+      }
+    } else if (ev.kind === 'thinking') {
+      const group = this.ensureToolGroup(body);
+      const d = this.block('think st-ok', chatIcon('think'), ['考えた内容']);
+      d.querySelector('.body').textContent = ev.text;
+      group.querySelector(':scope > .body').append(d);
+      this.updateToolGroup(group);
+    } else if (ev.kind === 'tool') {
+      const isBang = ev.name === '!';
+      const code = document.createElement('code');
+      code.textContent = ev.name;
+      const labelParts = [code, ev.summary ? ` ${ev.summary}` : ''];
+      const diff = toolDiffStats(ev);
+      if (diff) labelParts.push(' ', makeDiffBadge(diff.add, diff.del));
+      const d = this.block(isBang ? 'tool bang-blk st-run' : 'tool st-run', chatIcon('run'), labelParts, isBang);
+      if (!isBang) {
+        const pre = document.createElement('pre');
+        pre.textContent = Object.entries(ev.args || {}).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+        d.querySelector('.body').append(pre);
+      }
+      if (ev.id) this.tools.set(ev.id, d);
+      if (isBang) {
+        this.toolGroup = null;
+        body.append(d);
+      } else {
+        const group = this.ensureToolGroup(body);
+        group.querySelector(':scope > .body').append(d);
+        this.updateToolGroup(group);
+      }
+    } else if (ev.kind === 'result') {
+      const isBang = ev.name === '!';
+      let d = ev.id && this.tools.get(ev.id);
+      if (!d) {
+        const code = document.createElement('code');
+        code.textContent = ev.name || 'result';
+        d = this.block(isBang ? 'tool bang-blk' : 'tool', chatIcon('tool'), [code], isBang);
+        if (isBang) {
+          this.toolGroup = null;
+          body.append(d);
+        } else {
+          const group = this.ensureToolGroup(body);
+          group.querySelector(':scope > .body').append(d);
+        }
+      }
+      const state = ev.status === 'error' ? 'ng' : ev.status === 'running' ? 'run' : 'ok';
+      d.classList.remove('st-run', 'st-ok', 'st-ng');
+      d.classList.add(`st-${state}`);
+      d.querySelector('summary .st').replaceChildren(chatIcon(state));
+      if (ev.text) {
+        const pre = document.createElement('pre');
+        pre.className = 'out';
+        pre.textContent = ev.text;
+        d.querySelector('.body').append(pre);
+      } else if (isBang && state !== 'run') {
+        const pre = document.createElement('pre');
+        pre.className = 'out bang-empty';
+        pre.textContent = '(出力なし)';
+        d.querySelector('.body').append(pre);
+      }
+      if (isBang && !this.openTurn) this._awaitingTurnStart = false;
+      this.updateToolGroup(d.closest('.tool-group'));
+    } else if (ev.kind === 'image' && ev.src) {
+      this.settleRunningTools();
+      this.toolGroup = null;
+      let grid = body.lastElementChild;
+      if (!grid || !grid.classList.contains('thumbs')) { grid = chatDiv('thumbs'); body.append(grid); }
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chat-thumb';
+      b.title = `${ev.name} を拡大`;
+      b.setAttribute('aria-label', `${ev.name} を拡大`);
+      b.dataset.src = ev.src;
+      b.dataset.name = ev.name;
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.alt = ev.name;
+      img.src = ev.src;
+      img.onload = () => { if (this.atEnd()) this.scrollToEnd(); };
+      const z = document.createElement('span');
+      z.className = 'zoom';
+      z.append(chatIcon('zoom'));
+      b.append(img, z);
+      grid.append(b);
+    }
+  }
+
+  openImage(thumb) {
+    const all = [...this.log.querySelectorAll('.chat-thumb')];
+    const list = all.map(t => ({ src: t.dataset.src, name: t.dataset.name }));
+    if (!ChatView.lightbox) ChatView.lightbox = new ChatLightbox();
+    ChatView.lightbox.open(list, all.indexOf(thumb));
+  }
+
+  async copyTurn(btn) {
+    const turn = btn.closest('.cmsg');
+    const text = [...turn.querySelectorAll('.ctext')].map(n => n.dataset.raw ?? n.textContent).join('\n\n');
+    if (text && await copyText(text)) this.pane.toast();
+  }
+}

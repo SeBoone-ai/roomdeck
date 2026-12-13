@@ -3,6 +3,7 @@
 const THEMES = {
   navy: {
     label: 'Navy',
+    surfacePane: '#191c27', surfaceElevated: '#1e2130',
     background: '#0e1524', foreground: '#c8d0dc', cursor: '#c8d0dc', cursorText: '#0e1524',
     selectionBackground: '#3a4a66', selectionForeground: '#ffffff',
     palette: ['#1c2433', '#e5534b', '#57ab5a', '#c69026', '#539bf5', '#b083f0', '#39c5cf', '#c8d0dc',
@@ -75,19 +76,36 @@ const THEMES = {
 };
 
 function currentTheme() {
-  try { return THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'navy'; } catch { return 'navy'; }
+  try {
+    const param = new URLSearchParams(location.search).get('theme');
+    if (param && THEMES[param]) return param;
+    return THEMES[localStorage.getItem('theme')] ? localStorage.getItem('theme') : 'navy';
+  } catch { return 'navy'; }
+}
+
+function gkTheme(name = currentTheme()) {
+  const t = THEMES[name];
+  if (t && t.colorScheme === 'light') return 'light';
+  if (name === 'light' || name === 'black') return name;
+  return 'navy';
 }
 
 function applyTheme(name, target = document.documentElement) {
   const t = THEMES[name] || THEMES.navy;
+  const isLight = t.colorScheme === 'light' || name === 'light';
   const vars = {
     '--bg': t.background, '--fg': t.foreground, '--cursor': t.cursor, '--cursor-text': t.cursorText,
     '--sel-bg': t.selectionBackground, '--sel-fg': t.selectionForeground,
     '--muted-mix': t.muted || '55%', '--dim': t.dim || '.6',
+    '--bubble-mix': isLight ? '14%' : '22%',
+    '--code-fg': isLight ? '#1d6b72' : '#9cdcc5',
     '--accent': t.accent || '#5b8def', '--accent-fg': t.accentFg || '#ffffff', '--ok': t.ok || '#57ab5a', '--warn': t.warn || '#e5a23a', '--danger': t.danger || '#e5534b',
     '--approval': t.approval || '#e3b341',
   };
-  const optional = { '--frame-x': t.frame, '--line-x': t.line, '--c8bg': t.c8bg, '--inactive-bg': t.inactiveBg, '--inactive-filter': t.inactiveFilter };
+  const optional = {
+    '--frame-x': t.frame, '--line-x': t.line, '--c8bg': t.c8bg, '--inactive-bg': t.inactiveBg, '--inactive-filter': t.inactiveFilter,
+    '--surface-pane-x': t.surfacePane, '--surface-elevated-x': t.surfaceElevated,
+  };
   for (const [k, v] of Object.entries(optional)) { if (v) vars[k] = v; else target.style.removeProperty(k); }
   t.palette.forEach((c, i) => { vars[`--c${i}`] = c; });
   for (const [k, v] of Object.entries(vars)) target.style.setProperty(k, v);

@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import room
+from . import ask_store, chat, hooks, room, topics
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ROOMDECK_PORT", "7690"))
@@ -68,9 +68,12 @@ IMAGE_MAX = 20 * 1024 * 1024
 IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
 DROP_KEEP_SECONDS = 7 * 86400
 FRAME_SECONDS = 0.15
+CHAT_POLL_SECONDS = 0.2
+CHAT_BIND_SECONDS = 1.0
 PING_SECONDS = 15
 HISTORY_MAX = 2000
 TEXT_MAX = 100_000
+ASK_ID_RE = re.compile(r"^ask-[0-9a-f]{4,32}$")
 FACTS = "|".join(
     [
         "#{cursor_x}",
@@ -390,8 +393,338 @@ def room_rows():
             state = "unknown"
         if row["name"] == room.WATCH and state == "input":
             state = "standby"
-        rows.append(dict(row, draft=("draft-" + row["id"]) in buffers, client=kind, state=state, stateLabel=room.STATES[state]))
+        status = chat.room_status(row["name"])
+        action = effective_action(row["name"], status)
+        rows.append(dict(
+            row,
+            draft=("draft-" + row["id"]) in buffers,
+            client=kind,
+            cli=status.get("cli") or kind,
+            state=state,
+            stateLabel=room.STATES[state],
+            pendingAction=action,
+            model=status.get("model") or "",
+            effort=status.get("effort") or "",
+            permissionMode=status.get("permission_mode") or "",
+            pickerSeq=status.get("picker_seq") or 0,
+            contextUsage=status.get("context_usage"),
+        ))
     return rows
+
+
+_ROOM_SUBMIT_LOCKS = {}
+_ROOM_SUBMIT_LOCKS_GUARD = threading.Lock()
+_RESPONDED_ACTIONS = {}
+_LAST_ACTION_RESPONDED_AT = {}
+_RESPONDED_LOCK = threading.Lock()
+
+
+def _room_submit_lock(session):
+    with _ROOM_SUBMIT_LOCKS_GUARD:
+        lock = _ROOM_SUBMIT_LOCKS.get(session)
+        if lock is None:
+            lock = threading.Lock()
+            _ROOM_SUBMIT_LOCKS[session] = lock
+        return lock
+
+
+def _mark_responded_action(session, action_id):
+    with _RESPONDED_LOCK:
+        _LAST_ACTION_RESPONDED_AT[session] = time.monotonic()
+        if action_id:
+            _RESPONDED_ACTIONS[session] = action_id
+            if len(_RESPONDED_ACTIONS) > 64:
+                _RESPONDED_ACTIONS.pop(next(iter(_RESPONDED_ACTIONS)))
+
+
+class SubmitRefused(Exception):
+    def __init__(self, message, *, state="unknown", uncertain=False):
+        super().__init__(message)
+        self.state = state
+        self.uncertain = uncertain
+
+
+class AskNotFoundError(Exception):
+    pass
+
+
+def effective_action(session, status=None):
+    if status is None:
+        status = chat.room_status(session)
+    open_turn = status.get("open_turn") if status.get("bound", True) else None
+    approval = hooks.effective_approval(session, status.get("log_mtime"), open_turn)
+    if approval:
+        return approval
+    pending = status.get("pending_action")
+    if isinstance(pending, dict) and pending.get("id"):
+        with _RESPONDED_LOCK:
+            if _RESPONDED_ACTIONS.get(session) == pending.get("id"):
+                return None
+    return pending
+
+
+def read_gate(session, *, pre_enter=False, allow_ask=False):
+    """Verify room is not in ask/approval/ended state before sending or pressing Enter."""
+    try:
+        status = chat.room_status(session)
+    except (TypeError, ValueError, room.RoomError):
+        status = {}
+    try:
+        state = room.classify_from(session, status=status, check=False)
+    except (TypeError, ValueError, room.RoomError):
+        state = "unknown"
+    action = effective_action(session, status)
+    if state == "ended":
+        raise SubmitRefused(f"{session} has ended", state="ended", uncertain=pre_enter)
+    if state == "approval" or (isinstance(action, dict) and action.get("kind") != "question"):
+        raise SubmitRefused(f"{session} is awaiting approval", state="approval", uncertain=pre_enter)
+    if isinstance(action, dict) and action.get("kind") == "question":
+        if allow_ask:
+            return "ask"
+        raise SubmitRefused(f"{session} is awaiting answer", state="ask", uncertain=pre_enter)
+    return state
+
+
+def _capture_agy_bang_output(session, cmd, call_id, at_iso, *, conv=None, timeout_s=12.0):
+    """Poll agy tmux pane briefly for local !cmd output and persist a synthetic chat result."""
+    deadline = time.monotonic() + timeout_s
+    out_text = ""
+    truncated = False
+    done = False
+    while time.monotonic() < deadline:
+        time.sleep(0.15)
+        try:
+            res = room.tmux("capture-pane", "-t", f"={session}:", "-p", "-S", "-120")
+        except Exception:
+            break
+        if res.returncode != 0:
+            break
+        done, extracted, trunc = chat.extract_agy_bang_result(res.stdout, cmd)
+        if extracted:
+            out_text = extracted
+            truncated = trunc
+        if done:
+            break
+    status = "ok"
+    if not done:
+        if out_text:
+            out_text = f"{out_text}\n…(timeout)"
+            truncated = True
+        else:
+            status = "error"
+            out_text = "(出力取得タイムアウト)"
+    chat.push_synthetic_event(session, {
+        "at": at_iso,
+        "kind": "result",
+        "id": call_id,
+        "name": "!",
+        "status": status,
+        "text": out_text,
+        "truncated": truncated,
+        "exit": None,
+    }, conv=conv)
+
+
+def submit_text(session, text, *, target=None, check_guard=True, allow_ask=False):
+    """Send text and submit with per-room lock, pre-send readGate, and pre-Enter re-check."""
+    dest = target if target is not None else session
+    with _room_submit_lock(session):
+        with _RESPONDED_LOCK:
+            last_at = _LAST_ACTION_RESPONDED_AT.get(session, 0.0)
+        elapsed = time.monotonic() - last_at
+        if 0 <= elapsed < 0.15:
+            time.sleep(0.15 - elapsed)
+        if check_guard:
+            read_gate(session, pre_enter=False, **({"allow_ask": True} if allow_ask else {}))
+        client = room.effective_client(session)
+        profile = room.input_profile(client)
+        is_bang = isinstance(text, str) and text.startswith("!")
+        if is_bang:
+            send_text(dest, "!", paste=False)
+            if len(text) > 1:
+                time.sleep(0.08)
+                send_text(dest, text[1:], paste=room.should_paste_text(text[1:]))
+        else:
+            send_text(dest, text, paste=room.should_paste_text(text))
+        settle = profile["paste_settle_s"] if room.should_paste_text(text) else profile["settle_s"]
+        if is_bang:
+            settle = max(settle, 0.15)
+        if settle > 0:
+            time.sleep(settle)
+        if check_guard:
+            read_gate(session, pre_enter=True, **({"allow_ask": True} if allow_ask else {}))
+        send_keys(dest, [profile["submit_key"]])
+        if is_bang and client == "agy":
+            cmd = text[1:].strip()
+            at_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            call_id = f"agy-bang-{uuid.uuid4().hex[:8]}"
+            info = chat.bind_info(session)
+            conv = info.get("conv") if info else None
+            chat.push_synthetic_event(session, {"at": at_iso, "kind": "user", "text": text}, conv=conv)
+            chat.push_synthetic_event(session, {
+                "at": at_iso,
+                "kind": "tool",
+                "id": call_id,
+                "name": "!",
+                "summary": cmd[:160],
+                "args": {"command": cmd[:600]},
+            }, conv=conv)
+            threading.Thread(
+                target=_capture_agy_bang_output,
+                args=(session, cmd, call_id, at_iso),
+                kwargs={"conv": conv},
+                daemon=True,
+            ).start()
+
+
+def _async_question_reply(action, choice):
+    mapped = {"yes": "1", "always": "2"}.get(choice, choice)
+    if mapped not in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+        return None
+    qs = action.get("questions") if isinstance(action.get("questions"), list) else []
+    opts = qs[0].get("options") if qs and isinstance(qs[0], dict) and isinstance(qs[0].get("options"), list) else []
+    idx = int(mapped) - 1
+    if 0 <= idx < len(opts) and isinstance(opts[idx], dict) and opts[idx].get("label"):
+        return f"{mapped}. {opts[idx]['label']}"
+    return mapped
+
+
+def _send_key_steps(dest, keys):
+    for idx, key in enumerate(keys):
+        if idx > 0:
+            time.sleep(0.15)
+        send_keys(dest, [key])
+
+
+def _question_option_count(action):
+    if not isinstance(action, dict) or action.get("kind") != "question":
+        return 0
+    qs = action.get("questions") if isinstance(action.get("questions"), list) else []
+    opts = qs[0].get("options") if qs and isinstance(qs[0], dict) and isinstance(qs[0].get("options"), list) else []
+    return len(opts)
+
+
+def respond_to_action(session, body, *, target=None):
+    dest = target if target is not None else session
+    choice = str(body.get("choice") or "").strip()
+    action_id = str(body.get("action_id") or "").strip()
+    if choice not in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "yes", "always", "no", "esc", "custom"}:
+        raise ValueError("invalid choice")
+    custom_text = str(body.get("text") or "").strip() if choice == "custom" else ""
+    if choice == "custom" and not custom_text:
+        raise ValueError("text required")
+    status = chat.room_status(session)
+    action = effective_action(session, status)
+    if action_id and (not action or action.get("id") != action_id):
+        return False
+    cli = str((status.get("cli") if isinstance(status, dict) else "") or room.effective_client(session) or "").lower()
+    is_codex = cli == "codex"
+    is_async_codex = isinstance(action, dict) and action.get("name") == "request_user_input_async"
+    if choice == "custom":
+        if not is_async_codex:
+            n_opts = _question_option_count(action)
+            if n_opts > 0:
+                if is_codex:
+                    _send_key_steps(dest, ["S-Left"])
+                    time.sleep(0.15)
+                other_key = str(n_opts + 1)
+                if other_key in KEYS:
+                    send_keys(dest, [other_key])
+                else:
+                    send_text(dest, other_key)
+                time.sleep(0.15)
+        submit_text(session, custom_text, target=dest, allow_ask=True)
+    elif is_async_codex and _async_question_reply(action, choice) is not None:
+        submit_text(session, _async_question_reply(action, choice), target=dest, allow_ask=True)
+    elif choice in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+        steps = ["S-Left", choice] if is_codex else [choice]
+        _send_key_steps(dest, steps)
+    elif choice == "yes":
+        send_keys(dest, ["y" if is_codex else "1"])
+    elif choice == "always":
+        send_keys(dest, ["a" if is_codex else "2"])
+    else:
+        send_keys(dest, ["Escape"])
+    hooks.mark_responded(session)
+    _mark_responded_action(session, action_id or (action.get("id") if isinstance(action, dict) else ""))
+    return True
+
+
+def load_asks():
+    out = []
+    for r in ask_store.read_raw_asks():
+        entry = ask_store.normalize(r)
+        owner = str(entry.get("room") or entry.get("from") or room.MAIN).strip()
+        entry["room"] = owner if room.is_room(owner) else room.MAIN
+        out.append(entry)
+    return out
+
+
+def decide_ask(body):
+    ask_id = body.get("id") if isinstance(body, dict) else None
+    decision = body.get("decision") if isinstance(body, dict) else None
+    if not isinstance(ask_id, str) or not ASK_ID_RE.fullmatch(ask_id):
+        raise ValueError("bad ask decision")
+    path = ask_store.asks_path()
+
+    def update():
+        raw_asks = ask_store.read_raw_asks(path)
+        item = next((r for r in raw_asks if r.get("id") == ask_id), None)
+        if item is None:
+            prior = next((r for r in reversed(ask_store.read_proposal_decisions()) if r.get("id") == ask_id), None)
+            if prior is None:
+                raise AskNotFoundError("ask not found")
+            if prior.get("decision") == decision:
+                return ("idempotent", None, None)
+            raise room.RoomError("already decided", room.EXIT_REFUSED)
+        item = ask_store.normalize(item)
+        kind = item["kind"]
+        if kind == "proposal" and decision not in ask_store.PROPOSAL_DECISIONS:
+            raise ValueError("bad ask decision")
+        if kind != "proposal" and decision not in ("yes", "no"):
+            raise ValueError("bad ask decision")
+        decided_at = ask_store.now_iso()
+        ask_store.append_proposal_decision({
+            "id": ask_id,
+            "decision": decision,
+            "kind": kind,
+            "dedup_key": item.get("dedup_key") or "",
+            "source_task_id": item.get("source_task_id") or "",
+            "room": item.get("room") or "",
+            "decided_at": decided_at,
+        })
+        ask_store.save_asks([r for r in raw_asks if r.get("id") != ask_id], path)
+        return ("decided", item, decided_at)
+
+    status, item, _decided_at = ask_store.with_asks_lock(path, update)
+    if status == "idempotent":
+        return {"ok": True, "id": ask_id, "decision": decision, "idempotent": True}
+    owner = str(item.get("room") or room.CONDUCTOR)
+    if item["kind"] == "proposal" and decision == "approve_rec":
+        msg = f"[deck->conductor] PROPOSAL-DECISION {ask_id} approve_rec: {item.get('recommend') or item.get('text') or ''}"
+        topics._deliver_line(room.CONDUCTOR, msg)
+    elif item["kind"] != "proposal":
+        label = "YES" if decision == "yes" else "NO"
+        target_room = owner if room.tmux("has-session", "-t", f"={owner}").returncode == 0 else room.CONDUCTOR
+        topics._deliver_line(target_room, f"[deck->{target_room}] ASK-DECISION {ask_id} {label}")
+    try:
+        topics.refresh_card()
+    except Exception:
+        pass
+    return {"ok": True, "id": ask_id, "decision": decision, "idempotent": False}
+
+
+def talk_ask(body):
+    ask_id = body.get("id") if isinstance(body, dict) else None
+    if not isinstance(ask_id, str) or not ASK_ID_RE.fullmatch(ask_id):
+        raise ValueError("bad ask id")
+    item = next((r for r in load_asks() if r.get("id") == ask_id), None)
+    if item is None:
+        raise AskNotFoundError("ask not found")
+    line = f"[deck->{room.MAIN}] PROPOSAL-TALK {ask_id} {item.get('text') or ''}"
+    delivered = topics._deliver_line(room.MAIN, line)
+    ask_store.update_ask(ask_id, lambda r: r.__setitem__("talk_opened_at", ask_store.now_iso()))
+    return {"ok": True, "room": room.MAIN, "delivered": delivered}
 
 
 cpu_sample = {"stat": None}
@@ -555,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         return origin is None or origin in ALLOWED_ORIGINS
 
-    def _send(self, status, body, content_type="application/json; charset=utf-8", framable=False):
+    def _send(self, status, body, content_type="application/json; charset=utf-8", framable=False, extra=None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -565,8 +898,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "SAMEORIGIN" if framable else "DENY")
         self.send_header("Content-Security-Policy", "frame-ancestors 'self'" if framable else "frame-ancestors 'none'")
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_json_etag(self, body):
+        data = json.dumps(body, ensure_ascii=False).encode()
+        etag = f'W/"{hashlib.sha256(data).hexdigest()[:16]}"'
+        if self.headers.get("If-None-Match", "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        return self._send(200, data, extra={"ETag": etag})
 
     def _query(self):
         return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
@@ -600,6 +946,35 @@ class Handler(BaseHTTPRequestHandler):
                         "commands": load_commands(),
                         "buildId": build_id(),
                     },
+                )
+            if path == "/api/snapshot":
+                try:
+                    usage_data = usage()
+                except (OSError, ValueError):
+                    usage_data = None
+                return self._send_json_etag({
+                    "rooms": room_rows(),
+                    "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
+                    "clients": room.available_clients(),
+                    "taskClients": room.task_clients(),
+                    "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
+                    "home": str(Path.home()),
+                    "commands": load_commands(),
+                    "buildId": build_id(),
+                    "usage": usage_data,
+                    "asks": load_asks(),
+                    "statusCard": (room.state_dir() / "status.md").read_text(encoding="utf-8") if (room.state_dir() / "status.md").is_file() else "",
+                })
+            if path == "/api/asks":
+                return self._send_json_etag({"asks": load_asks()})
+            if path == "/api/chat/image":
+                return self._chat_image(query)
+            if path == "/api/chat/file":
+                return self._chat_file(query)
+            if path == "/api/chat/stream":
+                return self._chat_stream(
+                    chat.check_room(query.get("room", "")),
+                    self.headers.get("Last-Event-ID") or query.get("last", ""),
                 )
             if path == "/api/history":
                 lines, hist_size = history_with_size(room.check_session(query.get("room")), query.get("lines", "500"))
@@ -642,16 +1017,29 @@ class Handler(BaseHTTPRequestHandler):
                 name = room.open_task(body.get("client"), body.get("prompt"), body.get("dir"), identity=identity)
                 return self._send(200, {"room": name, "id": identity})
             if path == "/api/open":
+                req_role = body.get("role")
+                role = req_role if req_role in ("main", "conductor", "watch") else None
+                perm_mode = body.get("permission_mode") or None
                 name = room.open_room(
                     body.get("client", ""),
                     body.get("dir") or None,
                     body.get("name", ""),
-                    body.get("role") if body.get("role") in ("main", "watch") else None,
+                    role,
+                    permission_mode=perm_mode,
                 )
                 return self._send(200, {"room": name})
+            if path == "/api/asks/decide":
+                return self._send(200, decide_ask(body))
+            if path == "/api/asks/talk":
+                return self._send(200, talk_ask(body))
+            if path == "/api/open-file":
+                return self._open_file(body)
             session = room.check_session(body.get("room"))
             identity = body.get("id")
+            target = None
             if path in {"/api/keys", "/api/text", "/api/draft"}:
+                target = room.input_target(session, identity)
+            elif path in {"/api/submit", "/api/chat/respond"} and identity:
                 target = room.input_target(session, identity)
             if path == "/api/draft":
                 result = target.run("paste-buffer", "-p", "-d", "-b", "draft-" + identity, "-t", target.pane)
@@ -661,6 +1049,11 @@ class Handler(BaseHTTPRequestHandler):
                 send_keys(target, body.get("keys"))
             elif path == "/api/text":
                 send_text(target, body.get("text"), paste=body.get("paste") is True)
+            elif path == "/api/submit":
+                submit_text(session, body.get("text"), target=target)
+            elif path == "/api/chat/respond":
+                if not respond_to_action(session, body, target=target):
+                    return self._send(409, {"ok": False, "stale": True, "error": "already resolved"})
             elif path == "/api/label":
                 room.set_label(session, body.get("label", ""))
             elif path == "/api/resize":
@@ -674,6 +1067,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "not found"})
             wake(session)
             return self._send(200, {"ok": True})
+        except SubmitRefused as exc:
+            return self._send(409, {"ok": False, "error": str(exc), "state": exc.state, "uncertain": exc.uncertain})
+        except AskNotFoundError as exc:
+            return self._send(404, {"ok": False, "error": str(exc)})
         except room.RoomError as exc:
             return self._send(409 if exc.code in (room.EXIT_REFUSED, room.EXIT_UNAVAILABLE) else 400, {"error": str(exc)})
         except (ValueError, TypeError) as exc:
@@ -708,6 +1105,137 @@ class Handler(BaseHTTPRequestHandler):
     def _event(self, payload, kind=None):
         head = f"event: {kind}\n".encode() if kind else b""
         self.wfile.write(head + b"data: " + json.dumps(payload, ensure_ascii=False).encode() + b"\n\n")
+        self.wfile.flush()
+
+    def _chat_image(self, query):
+        session = chat.check_room(query.get("room", ""))
+        try:
+            real = chat.resolve_image(session, query.get("path", ""), chat.bind(session))
+            data, content_type = chat.read_image(real)
+        except chat.ImageRefused as exc:
+            return self._send(exc.status, {"error": str(exc)})
+        return self._send(200, data, content_type, extra={"Content-Security-Policy": "default-src 'none'; sandbox"})
+
+    def _open_file(self, body):
+        raw = body.get("url") or body.get("path") or ""
+        try:
+            real = chat.resolve_open_file_url(raw)
+        except chat.ImageRefused as exc:
+            return self._send(exc.status, {"error": str(exc)})
+        opener = shutil.which("wslview") or shutil.which("xdg-open")
+        if not opener:
+            return self._send(500, {"error": "no file opener available"})
+        subprocess.Popen([opener, str(real)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return self._send(200, {"ok": True, "path": str(real)})
+
+    def _chat_file(self, query):
+        session = chat.check_room(query.get("room", ""))
+        try:
+            real = chat.resolve_doc(session, query.get("path", ""), chat.bind(session))
+            content = chat.read_doc(real)
+        except chat.ImageRefused as exc:
+            return self._send(exc.status, {"error": str(exc)})
+        ext = real.suffix.lower()
+        payload = {"name": real.name, "path": str(real), "ext": ext, "content": content}
+        if ext in (".html", ".htm"):
+            payload["sanitizedHtml"] = chat.sanitize_viewer_html(content)
+        return self._send(200, payload, extra={"Content-Security-Policy": "default-src 'none'; sandbox"})
+
+    @staticmethod
+    def _chat_meta(tail):
+        return {
+            "model": tail.model,
+            "effort": tail.effort,
+            "permissionMode": tail.permission_mode,
+            "pickerSeq": tail.picker_seq,
+            "contextUsage": tail.context_usage,
+        }
+
+    def _chat_stream(self, session, last_event_id):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+        resume = chat.parse_event_id(last_event_id)
+        tail, unbound_sent, last_ping, next_bind = None, False, time.monotonic(), 0.0
+        last_action_id = None
+        last_meta = None
+        synthetic_cursor = 0
+        try:
+            while not self._client_gone():
+                now = time.monotonic()
+                if now >= next_bind:
+                    next_bind = now + CHAT_BIND_SECONDS
+                    info = chat.bind_info(session)
+                    if info is None:
+                        if tail is not None or not unbound_sent:
+                            self._event({"room": session}, "unbound")
+                            unbound_sent, last_ping = True, now
+                        tail = None
+                        last_meta = None
+                    elif tail is None or tail.conv != info["conv"] or tail.path != info["path"]:
+                        conv = info["conv"]
+                        since = resume[1] if resume and resume[0] == conv else 0
+                        if since == 0:
+                            fresh, events = chat.get_cached_tail(conv, cli=info["cli"], path=info["path"])
+                        else:
+                            fresh = chat.Tail(conv, cli=info["cli"], path=info["path"])
+                            events = fresh.read(since)
+                        if fresh is not None and events is not None:
+                            tail, resume, unbound_sent = fresh, None, False
+                            action = effective_action(session, {"log_mtime": fresh.path.stat().st_mtime if fresh.path.is_file() else None, "open_turn": fresh.open_turn, "pending_action": fresh.pending_action})
+                            last_action_id = action.get("id") if action else None
+                            meta = self._chat_meta(fresh)
+                            last_meta = json.dumps(meta, sort_keys=True)
+                            self._event({"room": session, "conv": conv, "cli": fresh.cli, "openTurn": fresh.open_turn,
+                                         "pendingAction": action, "reset": since == 0, **meta}, "bound")
+                            syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor, conv=conv)
+                            base_events = events[-chat.BACKLOG:] if since == 0 else events
+                            combined = chat.merge_events_chronologically(base_events, syn_events)[-chat.BACKLOG:] if since == 0 else (base_events + syn_events)
+                            self._chat_events(session, tail, combined)
+                            last_ping = time.monotonic()
+                elif tail is not None:
+                    events = tail.read()
+                    syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor, conv=tail.conv)
+                    if events is None:
+                        tail, next_bind = None, 0.0
+                        last_meta = None
+                    elif events or syn_events:
+                        self._chat_events(session, tail, events + syn_events)
+                        last_meta = json.dumps(self._chat_meta(tail), sort_keys=True)
+                        last_ping = time.monotonic()
+                    if tail is not None:
+                        mtime = tail.path.stat().st_mtime if tail.path.is_file() else None
+                        action = effective_action(session, {"log_mtime": mtime, "open_turn": tail.open_turn, "pending_action": tail.pending_action})
+                        cur_id = action.get("id") if action else None
+                        if cur_id != last_action_id:
+                            last_action_id = cur_id
+                            self._event({"room": session, "pendingAction": action}, "action")
+                            last_ping = time.monotonic()
+                        meta = self._chat_meta(tail)
+                        meta_key = json.dumps(meta, sort_keys=True)
+                        if meta_key != last_meta:
+                            last_meta = meta_key
+                            self._event({"room": session, **meta}, "meta")
+                            last_ping = time.monotonic()
+                if time.monotonic() - last_ping > PING_SECONDS:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    last_ping = time.monotonic()
+                time.sleep(CHAT_POLL_SECONDS)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _chat_events(self, session, tail, events):
+        events = chat.with_image_urls(session, tail.conv, events)
+        mtime = tail.path.stat().st_mtime if tail.path.is_file() else None
+        action = effective_action(session, {"log_mtime": mtime, "open_turn": tail.open_turn, "pending_action": tail.pending_action})
+        payload = json.dumps({"room": session, "conv": tail.conv, "cli": tail.cli,
+                              "openTurn": tail.open_turn, "pendingAction": action,
+                              "events": events, **self._chat_meta(tail)}, ensure_ascii=False)
+        self.wfile.write(f"id: {tail.conv}:{tail.last_seq}\nevent: chat\ndata: {payload}\n\n".encode())
         self.wfile.flush()
 
     def _stream(self, rooms, win, claims):

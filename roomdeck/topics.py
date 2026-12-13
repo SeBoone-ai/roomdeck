@@ -1,0 +1,467 @@
+"""Generic topic receipts, PASS/PEND routing, and conductor status card."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from tempfile import NamedTemporaryFile
+import time
+import uuid
+
+from . import ask_store, room
+
+FIELDS = {"pass": ("WHY", "CTX", "OUT", "DONE"), "pend": ("TITLE", "CTX", "MILESTONE", "NEXT")}
+SECTIONS = ("Active", "Waiting", "Pending")
+PROPOSAL_KEY_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+
+
+def folder():
+    return room.state_dir() / "topics"
+
+
+@contextmanager
+def locked(name):
+    root = folder()
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (root / (name + ".lock")).open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def atomic(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf8", delete=False) as stream:
+        try:
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(stream.name, path)
+            directory = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def record(key):
+    if not re.fullmatch(r"t-[0-9a-f]{32}", key or ""):
+        return None
+    return read_json(folder() / f"{key}.json")
+
+
+def save(ticket):
+    atomic(folder() / f"{ticket['id']}.json", json.dumps(ticket, ensure_ascii=False))
+
+
+def card():
+    text = (room.state_dir() / "status.md").read_text(encoding="utf-8") if (room.state_dir() / "status.md").exists() else ""
+    parts = {name: [] for name in SECTIONS}
+    current = None
+    for line in text.splitlines():
+        if line.startswith("## ") and line[3:].strip() in parts:
+            current = line[3:].strip()
+        elif current and line.strip():
+            parts[current].append(line.strip())
+    return tuple("\n".join(parts[name]) or "none" for name in SECTIONS)
+
+
+def publish(active=None, asks=None, pending=None):
+    current = card()
+    values = [v if v is not None else old for v, old in zip((active, asks, pending), current)]
+    values = [v.strip() if isinstance(v, str) and v.strip() else "none" for v in values]
+    body = "".join(f"## {name}\n{value}\n\n" for name, value in zip(SECTIONS, values))
+    atomic(room.state_dir() / "status.md", body)
+    return body
+
+
+def generation():
+    with locked("generation"):
+        value = int(read_json(folder() / "generation", 0)) + 1
+        atomic(folder() / "generation", str(value))
+        return value
+
+
+def start(action, ref, gen, source):
+    if action not in FIELDS:
+        raise ValueError(f"unknown action: {action}")
+    key = f"t-{uuid.uuid4().hex}"
+    ticket = {"id": key, "action": action, "state": "draft", "ref": ref,
+              "generation": gen, "source": source, "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    save(ticket)
+    atomic(folder() / "current", json.dumps(key))
+    return ticket
+
+
+def message(ticket):
+    path = folder() / f"{ticket['id']}.msg"
+    if not path.exists():
+        return None
+    raw = path.read_text(encoding="utf8")
+    if len(raw.encode("utf8")) > 8000:
+        raise ValueError("message too long")
+    fields = {}
+    for line in raw.splitlines():
+        name, sep, value = line.partition(":")
+        if not sep or not value.strip() or name in fields:
+            raise ValueError("invalid message format")
+        fields[name] = value.strip()
+    if set(fields) != set(FIELDS[ticket["action"]]):
+        raise ValueError("missing required message fields")
+    return fields
+
+
+def receive_message(ticket):
+    fields = message(ticket)
+    if fields is None:
+        return False
+    ticket.update(body=fields, state="receipt")
+    save(ticket)
+    return True
+
+
+def main_source():
+    identity = room.tmux("display-message", "-p", "-t", "=main:", "#{pane_id}:#{pane_pid}:#{@roomdeck_agent_started}")
+    if identity.returncode or not identity.stdout.strip():
+        return ""
+    return hashlib.sha256(identity.stdout.encode()).hexdigest()
+
+
+def _parse_direct_pass_fields(why=None, ctx=None, out=None, done=None, file_path=None):
+    if file_path:
+        if any(v is not None for v in (why, ctx, out, done)):
+            raise ValueError("--file cannot be combined with --why/--ctx/--out/--done")
+        raw_text = Path(file_path).read_text(encoding="utf8")
+        if len(raw_text.encode("utf8")) > 8000:
+            raise ValueError("message too long")
+        raw_fields = {}
+        for line in raw_text.splitlines():
+            k, sep, v = line.partition(":")
+            if not sep or not v.strip() or k in raw_fields:
+                raise ValueError("invalid message format")
+            raw_fields[k] = v.strip()
+        if set(raw_fields) != set(FIELDS["pass"]):
+            raise ValueError("missing required message fields")
+    else:
+        raw_fields = {"WHY": why, "CTX": ctx, "OUT": out, "DONE": done}
+    fields = {}
+    for k in FIELDS["pass"]:
+        cleaned = " ".join(str(raw_fields.get(k) or "").split())
+        if not cleaned:
+            raise ValueError(f"{k} is required")
+        fields[k] = cleaned
+    msg_text = "\n".join(f"{k}: {v}" for k, v in fields.items()) + "\n"
+    if len(msg_text.encode("utf8")) > 8000:
+        raise ValueError("message too long")
+    return fields, msg_text
+
+
+def _deliver_line(target_room, line):
+    if room.tmux("has-session", "-t", f"={target_room}").returncode != 0:
+        return False
+    send = room.tmux("send-keys", "-t", f"={target_room}:", "-l", "--", line)
+    if send.returncode != 0:
+        return False
+    time.sleep(0.05)
+    enter = room.tmux("send-keys", "-t", f"={target_room}:", "Enter")
+    return enter.returncode == 0
+
+
+def direct_pass(why=None, ctx=None, out=None, done=None, *, file_path=None, ref=None, source=None, deliver=None):
+    _, msg_text = _parse_direct_pass_fields(why=why, ctx=ctx, out=out, done=done, file_path=file_path)
+    with locked("operations"):
+        main_ref = ref or room.session_ref("main") or "main"
+        src = source or main_source()
+        ticket = start("pass", main_ref, generation(), src)
+        key = ticket["id"]
+        msg_path = folder() / f"{key}.msg"
+        atomic(msg_path, msg_text)
+        if not receive_message(ticket):
+            raise ValueError("invalid message format")
+        line = f"[main->conductor] PASS {key} read {msg_path}"
+        if deliver is None:
+            sent = _deliver_line("conductor", line)
+        else:
+            sent = bool(deliver("conductor", line))
+        if sent:
+            ticket["called"] = time.time()
+            save(ticket)
+    return {"id": key, "state": "receipt", "sent": sent, "msg": str(msg_path)}
+
+
+def accept(key):
+    with locked("operations"):
+        ticket = record(key)
+        if ticket and ticket["action"] == "pend" and ticket["state"] == "draft":
+            if ticket["generation"] != generation() or ticket["id"] != read_json(folder() / "current"):
+                raise ValueError("topic superseded")
+            receive_message(ticket)
+        if not ticket or ticket["state"] not in ("receipt", "ready", "guide", "done"):
+            raise ValueError("invalid ticket id")
+        if ticket.get("ack"):
+            return ticket["ack"]
+        fields = ticket["body"]
+        active, _, pending = card()
+        if ticket["action"] == "pend":
+            receipt = "pending"
+            if key not in pending:
+                line = f"{fields['TITLE']} ({key})"
+                publish(pending=line if pending == "none" else line + "\n" + pending)
+        else:
+            receipt = "accepted"
+            if key not in active:
+                line = f"conductor {fields['OUT']} ({key})"
+                publish(active=line if active == "none" else line + "\n" + active)
+        ticket.update(state="ready", ack=f"ACK {key} {receipt}")
+        save(ticket)
+        return ticket["ack"]
+
+
+def route(key, output, owner, after=None, **meta):
+    if owner not in room.WORK or not key or not output or key == after:
+        raise ValueError("invalid work reservation")
+    with locked("traffic"):
+        path = folder() / "traffic"
+        jobs = read_json(path, {})
+        if after and after not in jobs:
+            raise ValueError(f"missing prior task: {after}")
+        if key in jobs and jobs[key].get("room") != owner:
+            raise ValueError("task already routed")
+        for other_key, job in jobs.items():
+            if other_key != key and job.get("room") == owner and not job.get("released"):
+                raise ValueError("room already assigned")
+        entry = {"output": output, "room": owner, "after": after,
+                 "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        for mk, mv in meta.items():
+            if mv is not None:
+                entry[mk] = mv
+        jobs[key] = entry
+        atomic(path, json.dumps(jobs, ensure_ascii=False))
+    refresh_card()
+    return key, owner
+
+
+def release(target_room, key):
+    with locked("traffic"):
+        path = folder() / "traffic"
+        jobs = read_json(path, {})
+        if key not in jobs or jobs[key].get("room") != target_room:
+            raise ValueError("task not routed to room")
+        jobs[key]["released"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        atomic(path, json.dumps(jobs, ensure_ascii=False))
+    refresh_card()
+
+
+def refresh_card():
+    with locked("operations"):
+        jobs = read_json(folder() / "traffic", {})
+        active_lines = []
+        seen_tasks = set()
+        for jtask, job in jobs.items():
+            if not isinstance(job, dict) or job.get("released"):
+                continue
+            jroom = str(job.get("room") or "queued").strip()
+            seen_tasks.add(jtask)
+            jlabel = str(job.get("label") or job.get("output") or jtask).strip()
+            active_lines.append(f"{jroom} {jlabel} ({jtask})")
+        for p in sorted(folder().glob("t-*.json")):
+            ticket = read_json(p)
+            if not isinstance(ticket, dict) or ticket.get("action") != "pass" or ticket.get("state") != "ready":
+                continue
+            tid = ticket.get("id", "")
+            if tid in seen_tasks:
+                continue
+            out_label = (ticket.get("body") or {}).get("OUT") or tid
+            active_lines.append(f"conductor {out_label} ({tid})")
+        active_text = "\n".join(active_lines) if active_lines else "none"
+
+        asks = ask_store.read_raw_asks()
+        ask_lines = []
+        for a in asks:
+            if not isinstance(a, dict) or ask_store.kind_of(a) == "proposal":
+                continue
+            aid = a.get("id", "?")
+            case_name = str(a.get("case") or a.get("room") or "?").strip()
+            body_text = " ".join(str(a.get("text") or a.get("question") or "").split())
+            ask_lines.append(f"- {aid} ({case_name}) {body_text}" if body_text else f"- {aid} ({case_name})")
+        asks_text = "\n".join(ask_lines) if ask_lines else "none"
+        publish(active_text, asks_text)
+
+
+def save_proposal(report_id, source_path, *, submit=True):
+    """Store a done report's next-step proposal and optionally queue it into Remind."""
+    if not PROPOSAL_KEY_RE.fullmatch(report_id or ""):
+        raise ValueError("invalid report id")
+    data = json.loads(Path(source_path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not str(data.get("conclusion") or "").strip():
+        raise ValueError("proposal JSON requires non-empty conclusion")
+    if not str(data.get("recommend_title") or "").strip() or not str(data.get("recommend_brief") or "").strip():
+        raise ValueError("proposal JSON requires recommend_title and recommend_brief")
+    out_dir = folder() / "proposals"
+    out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    payload = dict(data, report_id=report_id, saved_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    atomic(out_dir / f"{report_id}.json", json.dumps(payload, ensure_ascii=False, indent=2))
+    if submit:
+        entry = {
+            "text": str(data["conclusion"]).strip(),
+            "recommend": str(data["recommend_title"]).strip(),
+            "recommend_brief": str(data["recommend_brief"]).strip(),
+            "case": str(data.get("case") or report_id).strip(),
+            "from": str(data.get("from") or "conductor").strip(),
+            "room": str(data.get("room") or "conductor").strip(),
+            "source_task_id": report_id,
+            "dedup_key": str(data.get("dedup_key") or report_id).strip(),
+        }
+        for key in ("detail", "artifact", "artifact_label", "alt_label"):
+            val = str(data.get(key) or "").strip()
+            if val:
+                entry[key] = val
+        ask_store.submit_proposal(entry)
+
+
+def save_no_proposal_reason(report_id, reason, summary=""):
+    if not PROPOSAL_KEY_RE.fullmatch(report_id or ""):
+        raise ValueError("invalid report id")
+    cleaned = " ".join(str(reason or "").split()).strip()
+    if not cleaned:
+        raise ValueError("no-proposal-reason must be non-empty")
+    out_dir = folder() / "proposals"
+    out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    payload = {
+        "report_id": report_id,
+        "no_proposal_reason": cleaned,
+        "summary": str(summary or ""),
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    atomic(out_dir / f"{report_id}.skip.json", json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def record_report(source_room, kind, key, summary):
+    """Persist a worker ACK/RPT/RELEASE report and forward to conductor if open."""
+    room.check_session(source_room)
+    reports_dir = folder() / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    entry = {
+        "room": source_room,
+        "kind": kind,
+        "key": key,
+        "summary": summary,
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    atomic(reports_dir / f"{key}-{kind}.json", json.dumps(entry, ensure_ascii=False, indent=2))
+    line = f"[{source_room}->conductor] {kind} {key} {summary}".strip()
+    _deliver_line("conductor", line)
+    return entry
+
+
+def settle_proposal(proposal_id, ticket_id):
+    ask_store.drop_ask(proposal_id)
+    ask_store.append_proposal_decision({
+        "id": proposal_id,
+        "decision": "approve_rec",
+        "ticket_id": ticket_id,
+        "decided_at": ask_store.now_iso(),
+    })
+
+
+def tickets():
+    items = []
+    for path in folder().glob("t-*.json"):
+        data = read_json(path)
+        if data:
+            items.append(data)
+    return sorted(items, key=lambda item: item.get("created", ""))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="roomdeck.topics")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    route_cmd = sub.add_parser("route")
+    route_cmd.add_argument("key")
+    route_cmd.add_argument("output")
+    route_cmd.add_argument("room")
+    route_cmd.add_argument("--after")
+    route_cmd.add_argument("--label")
+
+    release_cmd = sub.add_parser("release")
+    release_cmd.add_argument("room")
+    release_cmd.add_argument("key")
+
+    report_cmd = sub.add_parser("report")
+    report_cmd.add_argument("room")
+    report_cmd.add_argument("kind", choices=("ACK", "RPT", "RELEASE"))
+    report_cmd.add_argument("key")
+    report_cmd.add_argument("summary")
+    report_cmd.add_argument("--proposal-json")
+    report_cmd.add_argument("--no-proposal-reason")
+
+    dp_cmd = sub.add_parser("direct-pass")
+    dp_cmd.add_argument("--why")
+    dp_cmd.add_argument("--ctx")
+    dp_cmd.add_argument("--out")
+    dp_cmd.add_argument("--done")
+    dp_cmd.add_argument("--file")
+    dp_cmd.add_argument("--proposal-id")
+
+    card_cmd = sub.add_parser("card")
+    card_cmd.add_argument("--active")
+    card_cmd.add_argument("--asks")
+    card_cmd.add_argument("--pending")
+    card_cmd.add_argument("--auto", action="store_true")
+
+    acc_cmd = sub.add_parser("accept")
+    acc_cmd.add_argument("id")
+
+    sub.add_parser("tickets")
+
+    args = parser.parse_args(argv)
+    if args.cmd == "tickets":
+        print(json.dumps(tickets(), ensure_ascii=False))
+    elif args.cmd == "route":
+        print(*route(args.key, args.output, args.room, args.after, label=args.label))
+    elif args.cmd == "release":
+        release(args.room, args.key)
+    elif args.cmd == "report":
+        if args.proposal_json and args.no_proposal_reason:
+            parser.error("use either --proposal-json or --no-proposal-reason, not both")
+        summary_head = str(args.summary or "").strip().split(None, 1)[0] if str(args.summary or "").strip() else ""
+        is_done_rpt = args.kind == "RPT" and summary_head == "done"
+        if is_done_rpt and not str(args.key or "").startswith(("rev-", "consult-")):
+            if not args.proposal_json and not str(args.no_proposal_reason or "").strip():
+                raise SystemExit("done RPT requires --proposal-json <file> or --no-proposal-reason <reason>")
+        if args.proposal_json:
+            save_proposal(args.key, args.proposal_json)
+        elif args.no_proposal_reason:
+            save_no_proposal_reason(args.key, args.no_proposal_reason, args.summary)
+        record_report(args.room, args.kind, args.key, args.summary)
+    elif args.cmd == "direct-pass":
+        res = direct_pass(why=args.why, ctx=args.ctx, out=args.out, done=args.done, file_path=args.file)
+        status = "sent" if res["sent"] else "queued"
+        print(f"PASS {res['id']} {status} {res['msg']}")
+        if args.proposal_id:
+            settle_proposal(args.proposal_id, res["id"])
+    elif args.cmd == "card":
+        if args.auto:
+            refresh_card()
+            return
+        publish(args.active, args.asks, args.pending)
+    elif args.cmd == "accept":
+        print(accept(args.id))
+
+
+if __name__ == "__main__":
+    main()
