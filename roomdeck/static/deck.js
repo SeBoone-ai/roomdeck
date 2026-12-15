@@ -317,7 +317,12 @@ class Pane {
     this.navBackBtn.setAttribute('aria-label', 'Choices');
     this.navKeys.append(this.navBackBtn);
     this.bottomBar = typeof createRoomBottomBar === 'function'
-      ? createRoomBottomBar({ extraControls: [...this.topicButtons, this.intercomBtn, this.navToggleBtn, this.navKeys] })
+      ? createRoomBottomBar({
+          extraControls: [...this.topicButtons, this.intercomBtn, this.navToggleBtn, this.navKeys],
+          onCompact: () => this.command('compact'),
+          onProgress: () => this.command('progress'),
+          onWrapup: () => this.command('wrapup'),
+        })
       : null;
     if (this.bottomBar) {
       this.answers = this.bottomBar.node;
@@ -444,9 +449,15 @@ class Pane {
     this.hideBtn.onclick = () => this.deck.removePane(this);
     this.closeBtn.onclick = () => this.closeRoom();
     this.intercomBtn.onclick = () => this.command('intercom');
-    this.progressBtn.onclick = () => this.command('progress');
-    this.compactBtn.onclick = () => this.command('compact');
-    this.wrapupBtn.onclick = () => this.command('wrapup');
+    if (!this.bottomBar) {
+      this.progressBtn.onclick = () => this.command('progress');
+      this.compactBtn.onclick = () => this.command('compact');
+      if (typeof guardTwoStepButton === 'function') {
+        guardTwoStepButton(this.wrapupBtn, () => this.command('wrapup'), { armedLabel: 'もう一度押しておつかれさまを送信' });
+      } else {
+        this.wrapupBtn.onclick = () => this.command('wrapup');
+      }
+    }
     this.node.addEventListener('mousedown', () => this.deck.setActive(this));
     this.node.addEventListener('pointerdown', () => this.deck.setActive(this));
     this.node.addEventListener('focusin', () => this.deck.setActive(this));
@@ -476,6 +487,23 @@ class Pane {
       e.preventDefault();
       this.dropFiles([...e.dataTransfer.files]);
     });
+    if (this.chat?.node) {
+      this.chat.node.addEventListener('dragover', e => {
+        if (!this.room || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        this.node.classList.add('dropping');
+      });
+      this.chat.node.addEventListener('dragleave', e => {
+        if (!this.chat.node.contains(e.relatedTarget)) this.node.classList.remove('dropping');
+      });
+      this.chat.node.addEventListener('drop', e => {
+        this.node.classList.remove('dropping');
+        if (!this.room || !e.dataTransfer?.files?.length) return;
+        e.preventDefault();
+        this.chat.addFiles([...e.dataTransfer.files]);
+      });
+    }
   }
 
   bindScreenClick() {
@@ -1520,7 +1548,7 @@ function renderMachine() {
     item('CPU', d.cpu === null ? '—' : `${d.cpu}%`, d.cpu !== null && d.cpu >= 90);
     item('Mem', d.memory === null ? '—' : `${d.memory}%`, d.memory !== null && d.memory >= 85);
     item('Disk', d.diskFreeGb === null ? '—' : `${d.diskFreeGb}GB`, d.diskFreeGb !== null && d.diskFreeGb < 80);
-    pc.append(el('b', '', 'GMK'), values);
+    pc.append(el('b', '', 'Local'), values);
     box.appendChild(pc);
   }
 }
@@ -2164,7 +2192,7 @@ const deck = {
 
   waitingRooms() {
     const list = this.rooms.filter(r => {
-      if (!r.room || r.name === 'watch' || r.name === 'main' || r.name === 'conductor') return false;
+      if (!r.room || r.name === 'watch') return false;
       if (this.isActionAnswered(r.name, r.pendingAction)) return false;
       return this.isRemindQuestionAction(r.pendingAction) || this.isRemindApprovalRoom(r);
     });
@@ -2213,10 +2241,6 @@ const deck = {
     if (projBadge) {
       projBadge.hidden = false;
       projBadge.textContent = String(this.collectProjects().length);
-    }
-    for (const p of this.panes) {
-      p.menuBtn.textContent = '☰';
-      if (remindCount > 0) p.menuBtn.appendChild(el('span', 'badge', String(remindCount)));
     }
   },
 
@@ -2436,6 +2460,7 @@ const deck = {
       toast.id = 'ask-toast';
       view.appendChild(toast);
     }
+    this.updateBadges();
     const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
     const waitingRooms = this.waitingRooms();
     const total = remindAsks.length + waitingRooms.length;
@@ -2927,9 +2952,11 @@ const deck = {
 
 
   renderRooms() {
+    this.updateBadges();
     const paneSig = this.panes.map(p => `${p.room || ''}|${p.gk || ''}|${p.page || ''}|${p.isMenuPane ? 1 : 0}|${p.chat?.cli || ''}|${p.chat?.pendingAction?.id || ''}`).join(';');
     const renderSig = JSON.stringify([
       this.rooms,
+      this.asks,
       this._casesHash || '',
       this._asksHash || '',
       this.gk,
@@ -2944,7 +2971,6 @@ const deck = {
     const sideScrolled = side ? side.scrollTop : 0;
     const shown = new Set(this.panes.map(p => p.room));
     const byName = Object.fromEntries(this.rooms.map(r => [r.name, r]));
-    this.updateBadges();
     this._dirtyTabs = new Set(SIDE_TABS);
     this._dirtyTabs.delete(this.sideTab);
     if (this.sideTab === 'remind') this.renderRemindView();
@@ -3206,8 +3232,6 @@ const deck = {
         }
       };
     }
-    const sideNewRoomBtn = document.getElementById('side-new-room');
-    if (sideNewRoomBtn) sideNewRoomBtn.onclick = () => this.newRoom(null, true);
     const modeAllChat = document.getElementById('mode-all-chat');
     const modeAllTerm = document.getElementById('mode-all-term');
     const modeAllToggle = document.getElementById('mode-all-toggle');

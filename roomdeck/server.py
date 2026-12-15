@@ -67,6 +67,21 @@ DROP_MAX = 50 * 1024 * 1024
 IMAGE_MAX = 20 * 1024 * 1024
 IMAGE_TYPES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
 DROP_KEEP_SECONDS = 7 * 86400
+ALLOWED_DROP_EXTENSIONS = frozenset({
+    ".md", ".markdown", ".txt", ".text", ".rst", ".adoc", ".org",
+    ".pdf", ".rtf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".odt", ".ods", ".odp", ".pages", ".numbers", ".key",
+    ".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".yaml", ".yml",
+    ".toml", ".ini", ".cfg", ".conf", ".xml", ".svg", ".ics", ".sql",
+    ".html", ".htm", ".css", ".scss", ".less",
+    ".py", ".pyi", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+    ".sh", ".bash", ".zsh", ".fish", ".rb", ".go", ".rs", ".java",
+    ".c", ".cpp", ".cc", ".h", ".hpp", ".cs", ".php", ".swift", ".kt",
+    ".r", ".lua", ".pl", ".ipynb", ".log", ".diff", ".patch",
+    ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif",
+    ".mp3", ".wav", ".ogg", ".m4a", ".flac", ".mp4", ".webm", ".mov",
+})
 FRAME_SECONDS = 0.15
 CHAT_POLL_SECONDS = 0.2
 CHAT_BIND_SECONDS = 1.0
@@ -460,6 +475,13 @@ def effective_action(session, status=None):
         with _RESPONDED_LOCK:
             if _RESPONDED_ACTIONS.get(session) == pending.get("id"):
                 return None
+    if pending is None and open_turn is True:
+        tui_approval = room.detect_tui_approval(session, cli=status.get("cli") or "", open_turn=True)
+        if isinstance(tui_approval, dict):
+            with _RESPONDED_LOCK:
+                if _RESPONDED_ACTIONS.get(session) == tui_approval.get("id"):
+                    return None
+            return tui_approval
     return pending
 
 
@@ -604,6 +626,9 @@ def _question_option_count(action):
     return len(opts)
 
 
+CANCEL_QUESTION_TEXT = "（質問をキャンセルしました。回答なしでチャットを続けます。）"
+
+
 def respond_to_action(session, body, *, target=None):
     dest = target if target is not None else session
     choice = str(body.get("choice") or "").strip()
@@ -618,9 +643,17 @@ def respond_to_action(session, body, *, target=None):
     if action_id and (not action or action.get("id") != action_id):
         return False
     cli = str((status.get("cli") if isinstance(status, dict) else "") or room.effective_client(session) or "").lower()
+    if isinstance(action, dict) and (action.get("source") == "tui" or str(action.get("id") or "").startswith("tui:")):
+        live = room.detect_tui_approval(session, cli=cli, open_turn=True, fresh=True)
+        if not isinstance(live, dict) or live.get("id") != action.get("id") or (action_id and live.get("id") != action_id):
+            room.invalidate_tui_approval_cache(session)
+            return False
     is_codex = cli == "codex"
     is_async_codex = isinstance(action, dict) and action.get("name") == "request_user_input_async"
-    if choice == "custom":
+    is_question_cancel = choice == "esc" and (not isinstance(action, dict) or action.get("kind") == "question")
+    if is_question_cancel:
+        custom_text = CANCEL_QUESTION_TEXT
+    if choice == "custom" or is_question_cancel:
         if not is_async_codex:
             n_opts = _question_option_count(action)
             if n_opts > 0:
@@ -646,6 +679,7 @@ def respond_to_action(session, body, *, target=None):
     else:
         send_keys(dest, ["Escape"])
     hooks.mark_responded(session)
+    room.invalidate_tui_approval_cache(session)
     _mark_responded_action(session, action_id or (action.get("id") if isinstance(action, dict) else ""))
     return True
 
@@ -802,26 +836,48 @@ def read_exact(stream, count):
     return data
 
 
+def sanitize_drop_filename(name):
+    raw = (name or "").replace("\x00", "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if raw in ("", ".", ".."):
+        raise ValueError("invalid filename")
+    p = Path(raw)
+    ext = p.suffix.lower()
+    if ext not in ALLOWED_DROP_EXTENSIONS:
+        raise ValueError(f"unsupported file type: {ext or 'none'}")
+    safe_stem = re.sub(r"[^\w.-]", "_", p.stem, flags=re.UNICODE).strip("._-")
+    if not safe_stem:
+        raise ValueError("invalid filename")
+    max_stem = max(1, 120 - len(ext))
+    return f"{safe_stem[:max_stem]}{ext}"
+
+
 def save_drop(name, length, stream, image=False):
+    max_bytes = IMAGE_MAX if image else DROP_MAX
+    if length <= 0:
+        raise ValueError("empty file")
+    if length > max_bytes:
+        raise ValueError("file too large")
     base = room.state_dir() / "drops"
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     now = time.time()
     for old in base.iterdir():
         if old.is_dir() and now - old.stat().st_mtime > DROP_KEEP_SECONDS:
             shutil.rmtree(old, ignore_errors=True)
-    head = read_exact(stream, min(length, 12))
     if image:
+        head = read_exact(stream, min(length, 12))
         kind = image_kind(head)
         if not kind:
             raise ValueError("not a PNG, JPEG, GIF or WebP image")
         clean = f"paste-{os.urandom(4).hex()}.{kind}"
     else:
-        clean = "".join(ch for ch in Path(name).name if ch.isprintable())[:120]
-        if clean in ("", ".", ".."):
-            clean = "file"
+        clean = sanitize_drop_filename(name)
+        head = read_exact(stream, min(length, 12))
     folder = base / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(3).hex()}"
     folder.mkdir(mode=0o700)
     target = folder / clean
+    if target.resolve().parent != folder.resolve():
+        shutil.rmtree(folder, ignore_errors=True)
+        raise ValueError("invalid filename")
     with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as out:
         out.write(head)
         remaining = length - len(head)
@@ -1080,20 +1136,27 @@ class Handler(BaseHTTPRequestHandler):
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             return self._send(502, {"error": str(exc) or "tmux failed"})
 
+    def _drop_error(self, status, msg):
+        # Unconsumed Content-Length bytes on an HTTP/1.1 keep-alive socket would desync the next request.
+        self.close_connection = True
+        return self._send(status, {"error": msg}, extra={"Connection": "close"})
+
     def _drop(self):
         if not self._allowed(post=True, content_type="application/octet-stream"):
-            return self._send(403, {"error": "forbidden"})
+            return self._drop_error(403, "forbidden")
         length = int(self.headers.get("Content-Length", "0") or 0)
         query = self._query()
         image = query.get("image") == "1"
-        if not 0 < length <= (IMAGE_MAX if image else DROP_MAX):
-            return self._send(413, {"error": "file too large"})
+        if length <= 0:
+            return self._drop_error(400, "empty file")
+        if length > (IMAGE_MAX if image else DROP_MAX):
+            return self._drop_error(413, "file too large")
         try:
             return self._send(200, {"path": save_drop(query.get("name", ""), length, self.rfile, image)})
         except ValueError as exc:
-            return self._send(400, {"error": str(exc)})
+            return self._drop_error(400, str(exc))
         except OSError as exc:
-            return self._send(500, {"error": str(exc)})
+            return self._drop_error(500, str(exc))
 
     def _client_gone(self):
         readable, _, _ = select.select([self.connection], [], [], 0)

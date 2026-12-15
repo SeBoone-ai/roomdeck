@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import threading
+import time
 from pathlib import Path
 
 from . import hooks, room
@@ -220,6 +221,10 @@ def _bind_codex(pids, cwd):
     return None
 
 
+_AGY_BIND_CACHE: dict[str, tuple[int, str, Path, float, float]] = {}
+_AGY_BIND_CACHE_TTL = 60.0
+
+
 def bind_info(session, *, pid=None, cwd=None):
     """The CLI conversation/session this room is in right now, or None."""
     sess = hooks.read_session(session)
@@ -241,12 +246,29 @@ def bind_info(session, *, pid=None, cwd=None):
         pid, cwd = pane_facts(session)
     if not pid:
         return None
+    now = time.time()
+    cached = _AGY_BIND_CACHE.get(session)
+    if cached:
+        c_pid, c_conv, c_path, c_mtime, c_at = cached
+        if c_pid == pid and now - c_at < _AGY_BIND_CACHE_TTL and os.path.exists(f"/proc/{pid}"):
+            try:
+                if c_path.is_file() and c_path.stat().st_mtime >= c_mtime:
+                    return {"cli": "agy", "conv": c_conv, "path": c_path}
+            except OSError:
+                pass
+        _AGY_BIND_CACHE.pop(session, None)
     pids = descendants(pid)
     open_convs = open_conversations(pids, agy_home())
     existing_convs = [c for c in open_convs if transcript_path(c).is_file()]
     if existing_convs:
         conv = max(existing_convs, key=lambda c: transcript_path(c).stat().st_mtime)
-        return {"cli": "agy", "conv": conv, "path": transcript_path(conv)}
+        tpath = transcript_path(conv)
+        if os.path.exists(f"/proc/{pid}"):
+            try:
+                _AGY_BIND_CACHE[session] = (pid, conv, tpath, tpath.stat().st_mtime, now)
+            except OSError:
+                pass
+        return {"cli": "agy", "conv": conv, "path": tpath}
     if open_convs:
         conv = sorted(open_convs)[0]
         return {"cli": "agy", "conv": conv, "path": transcript_path(conv)}

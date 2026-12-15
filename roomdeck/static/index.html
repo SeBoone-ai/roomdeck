@@ -28,7 +28,7 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
       </div>
       <button id="chat-all-toggle" type="button" title="Toggle all rooms" aria-label="Toggle all rooms" hidden></button>
     </div>
-    <section id="usage-sec" class="sec"><div class="sec-title sec-collapsible" id="usage-toggle" role="button" tabindex="0" aria-expanded="true"><span class="sec-chev">▾</span> Agent Status</div><div id="usage"></div></section>
+    <section id="usage-sec" class="sec"><div class="sec-title sec-collapsible" id="usage-toggle" role="button" tabindex="0" aria-expanded="true" title="Toggle status" aria-label="Toggle status"><span class="sec-chev">▾</span></div><div id="usage"></div></section>
     <div id="usage-resizer" class="sec-resizer"></div>
     <div id="middle">
       <div class="tabs-bar">
@@ -44,7 +44,6 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
         </div>
         <a id="side-tasks-link" class="side-tasks-link icon-btn" href="static/tasks.html" title="Tasks" aria-label="Tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></a>
         <button id="side-back-room" class="side-back-room icon-btn" type="button" title="Back to room" aria-label="Back to room" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
-        <button id="side-new-room" class="side-new-room icon-btn" type="button" title="New room / Open document" aria-label="New room / Open document"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
       <div class="view" id="v-room"></div>
       <div class="view" id="v-remind" hidden></div>

@@ -1,5 +1,8 @@
 'use strict';
 
+const MAX_DROP_FILES = 10;
+const MAX_DROP_BYTES = 50 * 1024 * 1024;
+
 // Chat view of a room, built from the CLI's own transcript (api/chat/stream). The terminal view stays one click away.
 const ChatMode = {
   key: room => `chatview:${room}`,
@@ -181,7 +184,7 @@ class ChatView {
     this.composerNote.hidden = true;
     this.form = document.createElement('form');
     this.form.className = 'chat-composer';
-    this.attach = chatButton('plus', '画像を添付');
+    this.attach = chatButton('plus', 'ファイルを添付');
     this.refBtn = document.createElement('button');
     this.refBtn.type = 'button';
     this.refBtn.className = 'cb composer-sym';
@@ -218,7 +221,6 @@ class ChatView {
     this.composerPopup.hidden = true;
     this.file = document.createElement('input');
     this.file.type = 'file';
-    this.file.accept = 'image/png,image/jpeg,image/gif,image/webp';
     this.file.multiple = true;
     this.file.hidden = true;
     this.input = document.createElement('textarea');
@@ -316,13 +318,14 @@ class ChatView {
       this.updateSlashMenu();
       if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
     };
-    this.file.onchange = () => { this.addImages([...this.file.files]); this.file.value = ''; };
+    this.file.onchange = () => { this.addFiles([...this.file.files]); this.file.value = ''; };
     this.input.addEventListener('paste', e => {
-      const images = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/'))
+      const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file')
         .map(i => i.getAsFile()).filter(Boolean);
-      if (!images.length) return;
+      if (!files.length) return;
       e.preventDefault();
-      this.addImages(images);
+      if (files.every(f => f.type?.startsWith('image/'))) this.addImages(files);
+      else this.addFiles(files);
     });
     this.input.addEventListener('input', () => { this.autosize(); this.updateSlashMenu(); });
     this.input.addEventListener('keydown', e => {
@@ -362,6 +365,14 @@ class ChatView {
     }
   }
 
+  _insertDroppedPaths(paths) {
+    if (!paths.length) return;
+    const v = this.input.value;
+    this.input.value = (v && !/\s$/.test(v) ? `${v} ` : v) + paths.join(' ');
+    this.autosize();
+    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+  }
+
   async addImages(files) {
     const valid = [];
     const skipped = [];
@@ -373,11 +384,22 @@ class ChatView {
     if (skipped.length) this.showComposerNote(`画像制限 (${skipped.join(', ')})`);
     if (!valid.length) return;
     const paths = await this.pane.uploadImages(valid);
-    if (!paths.length) return;
-    const v = this.input.value;
-    this.input.value = (v && !/\s$/.test(v) ? `${v} ` : v) + paths.join(' ');
-    this.autosize();
-    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+    this._insertDroppedPaths(paths);
+  }
+
+  async addFiles(files) {
+    const valid = [];
+    const skipped = [];
+    for (const f of files || []) {
+      if (f.size === 0) { skipped.push(`${f.name || 'file'}: 空ファイル`); continue; }
+      if (f.size > MAX_DROP_BYTES) { skipped.push(`${f.name || 'file'}: 50MB超`); continue; }
+      if (valid.length >= MAX_DROP_FILES) { skipped.push(`最大${MAX_DROP_FILES}件まで`); break; }
+      valid.push(f);
+    }
+    if (skipped.length) this.showComposerNote(`ファイル制限 (${skipped.join(', ')})`);
+    if (!valid.length) return;
+    const paths = await this.pane.uploadDroppedFiles(valid, false);
+    this._insertDroppedPaths(paths);
   }
 
   async submit() {
@@ -992,20 +1014,7 @@ class ChatView {
     const stick = scrollIfAtEnd && this.atEnd();
     let el = this._thinkingNode;
     if (!el) {
-      el = chatDiv('chat-thinking-indicator');
-      el.setAttribute('aria-live', 'polite');
-      const label = document.createElement('span');
-      label.className = 'chat-thinking-label';
-      label.textContent = '∿ 考え中';
-      const dots = document.createElement('span');
-      dots.className = 'chat-thinking-dots';
-      dots.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < 3; i += 1) {
-        const dot = document.createElement('span');
-        dot.className = 'chat-thinking-dot';
-        dots.append(dot);
-      }
-      el.append(label, dots);
+      el = createThinkingIndicator();
       this._thinkingNode = el;
     }
     if (el.parentElement !== this.log || this.log.lastElementChild !== el) {
@@ -1165,6 +1174,7 @@ class ChatView {
     if (choice === 'yes') return 'はい';
     if (choice === 'no') return 'いいえ';
     if (choice === 'always') return '常に許可';
+    if (choice === 'esc') return 'キャンセル';
     if (clickedBtn) {
       const lbl = clickedBtn.querySelector?.('.choice-label')?.textContent?.trim();
       if (lbl) return `${choice}. ${lbl}`;
@@ -1246,13 +1256,31 @@ class ChatView {
           btn.onclick = () => this.respondAction(act.id, String(idx + 1), '', btn);
           list.append(btn);
         });
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'choice-card is-cancel';
+        cancelBtn.dataset.choice = 'esc';
+        const cancelNum = document.createElement('span');
+        cancelNum.className = 'choice-num';
+        cancelNum.textContent = '×';
+        const cancelBody = chatDiv('choice-body');
+        cancelBody.append(chatDiv('choice-label', '質問をキャンセル'));
+        cancelBtn.append(cancelNum, cancelBody);
+        cancelBtn.onclick = () => this.respondAction(act.id, 'esc', '', cancelBtn);
+        list.append(cancelBtn);
         this.actionDock.append(list);
       } else {
         const bar = chatDiv('action-bar');
         const note = chatDiv('action-note', qs.length > 1 ? `質問が ${qs.length} 件あります` : '自由記述または複数選択です');
         const termBtn = chatButton('term', '端末で回答', 'cb');
         termBtn.onclick = () => this.pane.setChatPref('term');
-        bar.append(note, termBtn);
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'action-btn subtle';
+        cancelBtn.dataset.choice = 'esc';
+        cancelBtn.textContent = '質問をキャンセル';
+        cancelBtn.onclick = () => this.respondAction(act.id, 'esc', '', cancelBtn);
+        bar.append(note, termBtn, cancelBtn);
         this.actionDock.append(bar);
       }
       const freeRow = chatDiv('dock-free-row');
@@ -1483,15 +1511,22 @@ class ChatView {
       const titleText = activeTool.querySelector('summary .lbl')?.textContent || '';
       const bodyText = activeTool.querySelector('.body')?.textContent || '';
       const lines = [titleText ? `> ${titleText}` : '', ...bodyText.split('\n').filter(Boolean)].filter(Boolean).slice(-8);
-      if (!liveBox) {
-        liveBox = chatDiv('tool-live-8');
-        group.append(liveBox);
+      let pre = liveBox?.querySelector('.tool-live-lines');
+      let foot = liveBox?.querySelector('.tool-live-foot');
+      if (!liveBox || !pre || !foot) {
+        if (!liveBox) {
+          liveBox = chatDiv('tool-live-8');
+          group.append(liveBox);
+        } else {
+          liveBox.textContent = '';
+        }
+        pre = chatDiv('tool-live-lines');
+        foot = chatDiv('tool-live-foot');
+        foot.append(createThinkingIndicator({ extraClass: 'is-inline' }));
+        liveBox.append(pre, foot);
       }
-      liveBox.textContent = '';
-      const pre = chatDiv('tool-live-lines', lines.join('\n'));
-      const foot = chatDiv('tool-live-foot');
-      foot.append(document.createTextNode('∿ 考え中…'));
-      liveBox.append(pre, foot);
+      const nextText = lines.join('\n');
+      if (pre.textContent !== nextText) pre.textContent = nextText;
     } else if (liveBox) {
       liveBox.remove();
     }

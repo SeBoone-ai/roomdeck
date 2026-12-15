@@ -56,6 +56,8 @@ class Parser:
             raw_content = _extract_text(msg.get("content") if isinstance(msg, dict) else None)
             if LOCAL_CMD_STDOUT_RE.search(raw_content):
                 self.picker_seq += 1
+                self.open_turn = False
+                self.pending_action = None
                 return [dict(base, kind="picker_done", seq=self.picker_seq)]
         if record.get("isMeta"):
             return []
