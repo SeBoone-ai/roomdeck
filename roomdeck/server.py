@@ -643,6 +643,11 @@ def respond_to_action(session, body, *, target=None):
     if action_id and (not action or action.get("id") != action_id):
         return False
     cli = str((status.get("cli") if isinstance(status, dict) else "") or room.effective_client(session) or "").lower()
+    if isinstance(action, dict) and (action.get("source") == "tui" or str(action.get("id") or "").startswith("tui:")):
+        live = room.detect_tui_approval(session, cli=cli, open_turn=True, fresh=True)
+        if not isinstance(live, dict) or live.get("id") != action.get("id") or (action_id and live.get("id") != action_id):
+            room.invalidate_tui_approval_cache(session)
+            return False
     is_codex = cli == "codex"
     is_async_codex = isinstance(action, dict) and action.get("name") == "request_user_input_async"
     is_question_cancel = choice == "esc" and (not isinstance(action, dict) or action.get("kind") == "question")
@@ -1131,22 +1136,27 @@ class Handler(BaseHTTPRequestHandler):
         except (RuntimeError, subprocess.TimeoutExpired) as exc:
             return self._send(502, {"error": str(exc) or "tmux failed"})
 
+    def _drop_error(self, status, msg):
+        # Unconsumed Content-Length bytes on an HTTP/1.1 keep-alive socket would desync the next request.
+        self.close_connection = True
+        return self._send(status, {"error": msg}, extra={"Connection": "close"})
+
     def _drop(self):
         if not self._allowed(post=True, content_type="application/octet-stream"):
-            return self._send(403, {"error": "forbidden"})
+            return self._drop_error(403, "forbidden")
         length = int(self.headers.get("Content-Length", "0") or 0)
         query = self._query()
         image = query.get("image") == "1"
         if length <= 0:
-            return self._send(400, {"error": "empty file"})
+            return self._drop_error(400, "empty file")
         if length > (IMAGE_MAX if image else DROP_MAX):
-            return self._send(413, {"error": "file too large"})
+            return self._drop_error(413, "file too large")
         try:
             return self._send(200, {"path": save_drop(query.get("name", ""), length, self.rfile, image)})
         except ValueError as exc:
-            return self._send(400, {"error": str(exc)})
+            return self._drop_error(400, str(exc))
         except OSError as exc:
-            return self._send(500, {"error": str(exc)})
+            return self._drop_error(500, str(exc))
 
     def _client_gone(self):
         readable, _, _ = select.select([self.connection], [], [], 0)

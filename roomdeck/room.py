@@ -433,6 +433,7 @@ _TUI_APPROVAL_TTL = 1.5
 _TUI_HOOK_PROMPT_RE = re.compile(r"Hook\s+PreToolUse:(?P<tool>[A-Za-z0-9_.-]+)?\s+requires confirmation")
 _TUI_PROCEED_RE = re.compile(r"(?:Do you want to proceed\?|Would you like to (?P<codex_kind>run|make) the following\b)")
 _TUI_OPTION1_RE = re.compile(r"^\s*(?:[│|]\s*)?(?:❯|>)?\s*1\.\s*Yes\b")
+_TUI_OPTION2_RE = re.compile(r"^\s*(?:[│|]\s*)?2\.\s+")
 
 
 def invalidate_tui_approval_cache(session):
@@ -442,10 +443,11 @@ def invalidate_tui_approval_cache(session):
 def _parse_tui_approval(text, *, cli="claude"):
     lines = [ln.strip(" │|\t\r") for ln in text.splitlines()]
     non_empty = [ln for ln in lines if ln and not set(ln) <= set("╭╮╰╯─━─ ")]
-    tail = non_empty[-25:]
+    tail = non_empty[-15:]
     hook_idx = None
     proceed_idx = None
     opt1_idx = None
+    opt2_idx = None
     tool = ""
     for idx, ln in enumerate(tail):
         m = _TUI_HOOK_PROMPT_RE.search(ln)
@@ -459,8 +461,16 @@ def _parse_tui_approval(text, *, cli="claude"):
                 tool = "Edit" if pm.group("codex_kind") == "make" else "Bash"
         if _TUI_OPTION1_RE.match(ln):
             opt1_idx = idx
+        elif opt1_idx is not None and opt2_idx is None and _TUI_OPTION2_RE.match(ln):
+            opt2_idx = idx
     anchor = hook_idx if hook_idx is not None else proceed_idx
-    if anchor is None or opt1_idx is None or opt1_idx <= anchor:
+    if anchor is None or opt1_idx is None or opt2_idx is None:
+        return None
+    if not (1 <= opt1_idx - anchor <= 6):
+        return None
+    if not (opt1_idx < opt2_idx <= opt1_idx + 2):
+        return None
+    if len(tail) - opt1_idx > 5:
         return None
     summary = ""
     end_idx = proceed_idx if proceed_idx is not None and proceed_idx > anchor and hook_idx is not None else opt1_idx
@@ -483,7 +493,7 @@ def _parse_tui_approval(text, *, cli="claude"):
     }
 
 
-def detect_tui_approval(session, *, cli="", open_turn=None):
+def detect_tui_approval(session, *, cli="", open_turn=None, fresh=False):
     """Detect active CLI TUI confirmation prompts on open_turn panes with short TTL cache."""
     if open_turn is not True:
         return None
@@ -491,9 +501,10 @@ def detect_tui_approval(session, *, cli="", open_turn=None):
     if resolved_cli and resolved_cli not in ("claude", "codex", "agy"):
         return None
     now = time.monotonic()
-    cached = _TUI_APPROVAL_CACHE.get(session)
-    if cached and (now - cached[0]) < _TUI_APPROVAL_TTL:
-        return cached[1]
+    if not fresh:
+        cached = _TUI_APPROVAL_CACHE.get(session)
+        if cached and (now - cached[0]) < _TUI_APPROVAL_TTL:
+            return cached[1]
     result = tmux("capture-pane", "-p", "-J", "-t", f"={session}:", "-S", "-35")
     parsed = _parse_tui_approval(result.stdout, cli=resolved_cli or "claude") if result.returncode == 0 and result.stdout else None
     if len(_TUI_APPROVAL_CACHE) > 64:

@@ -1,7 +1,10 @@
 """Regression tests for general-purpose improvements synced on 2026-12-15."""
 
+import http.client
 import io
+import socket
 import sys
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -116,3 +119,77 @@ def test_static_ui_sync_invariants():
     chat_js = (static_dir / "chat.js").read_text(encoding="utf-8")
     assert "async addFiles(files)" in chat_js
     assert "dataset.choice = 'esc'" in chat_js
+
+
+def test_parse_tui_approval_rejects_stale_prose_and_requires_option2():
+    # Prose with "Do you want to proceed?" and "1. Yes" far above trailing output (no live option 2)
+    stale_prose = (
+        "Do you want to proceed?\n"
+        "1. Yes, that was the old plan.\n"
+        "Line 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\n"
+    )
+    assert room._parse_tui_approval(stale_prose, cli="claude") is None
+
+    # Numbered list without option 2 right after 1. Yes
+    no_opt2 = (
+        "Do you want to proceed?\n"
+        "1. Yes\n"
+    )
+    assert room._parse_tui_approval(no_opt2, cli="claude") is None
+
+
+def test_respond_to_action_tui_recaptures_before_send():
+    tui_action = {
+        "id": "tui:deadbeef1234",
+        "kind": "permission_approval",
+        "cli": "claude",
+        "tool": "Bash",
+        "summary": "ls",
+        "source": "tui",
+    }
+    with mock.patch.object(server.chat, "room_status", return_value={"cli": "claude", "open_turn": True}), \
+         mock.patch.object(server, "effective_action", return_value=tui_action), \
+         mock.patch.object(server.room, "detect_tui_approval", return_value=None) as m_detect, \
+         mock.patch.object(server.room, "invalidate_tui_approval_cache") as m_inval, \
+         mock.patch.object(server, "send_keys") as m_keys:
+        ok = server.respond_to_action("room-1", {"action_id": "tui:deadbeef1234", "choice": "yes"})
+    assert ok is False
+    m_detect.assert_called_once()
+    assert m_detect.call_args.kwargs.get("fresh") is True
+    m_inval.assert_called_with("room-1")
+    assert not m_keys.called
+
+
+def test_drop_error_closes_keepalive_connection(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROOMDECK_STATE", str(tmp_path))
+    httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    try:
+        smuggled = b"GET /api/rooms HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        req1 = (
+            f"POST /api/drop?name=evil.exe HTTP/1.1\r\n"
+            f"Host: 127.0.0.1\r\n"
+            f"Origin: http://127.0.0.1:7690\r\n"
+            f"Content-Type: application/octet-stream\r\n"
+            f"Content-Length: {len(smuggled)}\r\n"
+            f"\r\n"
+        ).encode("ascii") + smuggled
+
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+            sock.sendall(req1)
+            chunks = []
+            while True:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                chunks.append(data)
+            raw = b"".join(chunks).decode("latin-1")
+        assert raw.startswith("HTTP/1.1 400 ")
+        assert "Connection: close" in raw
+        # Only one HTTP response should be returned; the smuggled second request must not be processed.
+        assert raw.count("HTTP/1.1 ") == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
