@@ -125,8 +125,17 @@ def recently_dismissed(dedup_key: str, now: float | None = None) -> bool:
     return False
 
 
+def _norm_artifact(val) -> str:
+    s = str(val or "").strip()
+    if not s:
+        return ""
+    if s.startswith(("http://", "https://")):
+        return s.rstrip("/")
+    return os.path.normpath(os.path.expanduser(s))
+
+
 def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None:
-    """Queue a proposal card; None when deduplicated by open task or recent decision."""
+    """Queue a proposal card; deduplicate open items by source_task_id, dedup_key, or artifact."""
     target = path or asks_path()
     card = normalize(dict(entry, kind=kind))
     card.setdefault("id", f"ask-{uuid.uuid4().hex[:8]}")
@@ -140,14 +149,62 @@ def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None
     def update():
         items = read_raw_asks(target)
         src = card.get("source_task_id")
-        for r in items:
+        dkey = str(card.get("dedup_key") or "").strip()
+        art = _norm_artifact(card.get("artifact"))
+        for idx, r in enumerate(items):
             if kind_of(r) != "proposal":
                 continue
             if src and r.get("source_task_id") == src:
                 return None
+            r_dkey = str(r.get("dedup_key") or "").strip()
+            r_art = _norm_artifact(r.get("artifact"))
+            if (dkey and r_dkey == dkey) or (art and r_art == art):
+                updated = dict(r)
+                for k, v in card.items():
+                    if k in ("id", "asked_at"):
+                        continue
+                    if v is not None and v != "":
+                        updated[k] = v
+                items[idx] = updated
+                save_asks(items, target)
+                return updated["id"]
         items.append(card)
         save_asks(items, target)
         return card["id"]
+
+    return with_asks_lock(target, update)
+
+
+def dismiss_matching_proposals(
+    *,
+    source_task_id: str | None = None,
+    dedup_key: str | None = None,
+    artifact: str | None = None,
+    path: Path | None = None,
+) -> int:
+    """Drop open proposal cards matching source_task_id, dedup_key, or normalized artifact."""
+    src = str(source_task_id or "").strip()
+    dkey = str(dedup_key or "").strip()
+    art = _norm_artifact(artifact)
+    if not (src or dkey or art):
+        return 0
+    target = path or asks_path()
+
+    def update():
+        items = read_raw_asks(target)
+        kept, dropped = [], []
+        for r in items:
+            if kind_of(r) == "proposal" and (
+                (src and r.get("source_task_id") == src)
+                or (dkey and str(r.get("dedup_key") or "").strip() == dkey)
+                or (art and _norm_artifact(r.get("artifact")) == art)
+            ):
+                dropped.append(r)
+            else:
+                kept.append(r)
+        if dropped:
+            save_asks(kept, target)
+        return len(dropped)
 
     return with_asks_lock(target, update)
 

@@ -63,7 +63,7 @@ The platform entry points share the same Python installer. Updates replace progr
 ![RoomDeck screenshot](docs/screenshot.png)
 
 - **Zero external dependencies**: Python 3 standard library + Vanilla HTML/JS/CSS + `tmux` only. No `npm`, no `pip`, no `ttyd`.
-- **Chat-first UI with 3 CLI parsers**: Log- and hook-driven chat stream for `Claude Code`, `Codex CLI`, and `Antigravity CLI`, with a per-room and global **Deck / Terminal** toggle (terminal kept for troubleshooting), subtle active thinking indicator, one-click question/approval buttons, permission mode selection on new rooms, and a side-by-side sanitized Markdown/HTML viewer.
+- **Chat-first UI with 3 CLI parsers**: Log- and hook-driven chat stream for `Claude Code`, `Codex CLI`, and `Antigravity CLI`, with a per-room and global **Deck / Terminal** toggle (terminal kept for troubleshooting), animated active thinking indicator, one-click question/approval/cancel buttons (including TUI `PreToolUse` / Codex confirmation detection), permission mode selection on new rooms, and a side-by-side sanitized Markdown/HTML viewer.
 - **Optional Talk / Conductor / Work-room split + Remind**: Works as a simple single room, or split into `main` (Talk), `conductor` (`roomdeck.topics`), and `room-N` workers with a unified **Remind** tab for pending decisions and next-step proposals (`bin/roomdeck-ask`).
 - **Bundled non-destructive skills**: `install.py` wires `skills/roomdeck-{talk,conductor,worker}/SKILL.md` into `~/.agents/skills/` (and `~/.claude/skills/` if present) without overwriting existing files.
 - **Built for AI-assisted workflows**:
@@ -71,7 +71,7 @@ The platform entry points share the same Python installer. Updates replace progr
   - Native browser scrollback & text selection with auto-copy (`✂` toast), narrow-pane line-wrap joining, and width-independent wrapped URL linking/copying (OSC 8, ANSI underline, and heuristic continuation).
   - Clickable approval & choice menus (`yes`/`no`/`1–5` toolbar + direct click on terminal choices) and an optional Web Audio attention chime (`🔔`/`🔕` toggle) when any room requests approval or the `main` room finishes a turn.
   - Auto-folding of internal agent messages and tool logs, plus user prompt highlighting.
-  - Drag-and-drop images/files directly into the active session.
+  - Drag-and-drop or paste images and files (documents, code, logs, archives) directly into the active chat or terminal session.
   - 8 built-in themes (`Navy`, `Light`, `Black`, `Tokyo Night`, `Catppuccin Mocha`, `Nord`, `Solarized Dark`, `Warm Paper`).
 
 > **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。操作例を試してから、セットアップの依頼文を手元のAIに渡せます。

@@ -93,6 +93,8 @@ class Parser:
 
     def _planner(self, record, base):
         self.pending.clear()
+        self.pending_asks.clear()
+        self.pending_action = None
         model = str(record.get("model") or "")
         if model:
             self.model = model

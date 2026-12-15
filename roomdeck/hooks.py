@@ -208,8 +208,10 @@ def effective_approval(session, log_mtime=None, open_turn=None):
     if not data or data.get("status") != "approval":
         return None
     hook_ts = float(data.get("ts") or 0)
+    # PreToolUse ask hooks fire right before Claude flushes the tool_use entry to the transcript.
+    grace = 2.0 if data.get("event") == "PreToolUse" else 0.05
     # If Escape closed the dialog without firing a hook, newer log writes or turn end clear it.
-    if open_turn is False or (log_mtime is not None and log_mtime > hook_ts + 0.05):
+    if open_turn is False or (log_mtime is not None and log_mtime > hook_ts + grace):
         _atomic_write(hook_file(session), json.dumps({
             "status": "input" if open_turn is False else "working",
             "cli": data.get("cli", ""),

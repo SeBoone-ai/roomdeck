@@ -74,6 +74,28 @@ function chatDiv(cls, text) {
   return d;
 }
 
+function createThinkingIndicator({ extraClass = '', text = '考え中' } = {}) {
+  const el = chatDiv(extraClass ? `chat-thinking-indicator ${extraClass}` : 'chat-thinking-indicator');
+  el.setAttribute('aria-live', 'polite');
+  const wave = document.createElement('span');
+  wave.className = 'chat-thinking-wave';
+  wave.setAttribute('aria-hidden', 'true');
+  wave.textContent = '∿';
+  const label = document.createElement('span');
+  label.className = 'chat-thinking-label';
+  label.textContent = text;
+  const dots = document.createElement('span');
+  dots.className = 'chat-thinking-dots';
+  dots.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 3; i += 1) {
+    const dot = document.createElement('span');
+    dot.className = 'chat-thinking-dot';
+    dots.append(dot);
+  }
+  el.append(wave, label, dots);
+  return el;
+}
+
 function chatIcon(name, cls = 'ci') {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', cls);
@@ -422,6 +444,56 @@ function isRecommendedOption(opt) {
   return /\(Recommended\)|（推奨）|推奨|おすすめ/i.test(`${label} ${desc}`);
 }
 
+function guardTwoStepButton(button, onConfirm, { armedLabel = 'もう一度押して送信', timeoutMs = 4000 } = {}) {
+  if (!button || typeof onConfirm !== 'function') return null;
+  const baseTitle = button.getAttribute('title') || button.title || '';
+  const baseAria = button.getAttribute('aria-label') || baseTitle;
+  let timer = null;
+  let outsideHandler = null;
+  const doc = button.ownerDocument || (typeof document !== 'undefined' ? document : null);
+
+  const disarm = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (outsideHandler && doc?.removeEventListener) {
+      doc.removeEventListener('pointerdown', outsideHandler, true);
+      outsideHandler = null;
+    }
+    if (button.dataset) delete button.dataset.armed;
+    button.classList?.remove('is-armed');
+    button.setAttribute?.('aria-pressed', 'false');
+    if (baseTitle) { button.title = baseTitle; button.setAttribute?.('title', baseTitle); }
+    if (baseAria) button.setAttribute?.('aria-label', baseAria);
+  };
+
+  const arm = () => {
+    disarm();
+    if (button.dataset) button.dataset.armed = 'true';
+    button.classList?.add('is-armed');
+    button.setAttribute?.('aria-pressed', 'true');
+    button.title = armedLabel;
+    button.setAttribute?.('title', armedLabel);
+    button.setAttribute?.('aria-label', armedLabel);
+    timer = setTimeout(disarm, timeoutMs);
+    if (doc?.addEventListener) {
+      outsideHandler = e => {
+        if (!button.contains?.(e?.target)) disarm();
+      };
+      doc.addEventListener('pointerdown', outsideHandler, true);
+    }
+  };
+
+  button.setAttribute?.('aria-pressed', 'false');
+  button.onclick = e => {
+    if (button.dataset?.armed === 'true') {
+      disarm();
+      onConfirm(e);
+      return;
+    }
+    arm();
+  };
+  return { disarm, isArmed: () => button.dataset?.armed === 'true' };
+}
+
 function createRoomBottomBar({
   el = null,
   extraControls = [],
@@ -483,7 +555,9 @@ function createRoomBottomBar({
   }
   if (onCompact && compactBtn) compactBtn.onclick = onCompact;
   if (onProgress && progressBtn) progressBtn.onclick = onProgress;
-  if (onWrapup && wrapupBtn) wrapupBtn.onclick = onWrapup;
+  if (onWrapup && wrapupBtn) {
+    guardTwoStepButton(wrapupBtn, onWrapup, { armedLabel: 'もう一度押しておつかれさまを送信' });
+  }
   if (onToggleView && viewBtn) viewBtn.onclick = onToggleView;
 
   const setViewMode = mode => {

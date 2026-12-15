@@ -71,8 +71,6 @@ svg.ico { width: var(--ico-sm); height: var(--ico-sm); flex: none; display: bloc
 .tab-count.proposal-only { background: var(--accent); color: var(--accent-fg, #fff); }
 .side-back-room { flex: none; width: var(--btn-md); min-width: var(--btn-md); height: var(--btn-md); padding: 0; box-sizing: border-box; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); font-size: var(--fs-base); font-weight: var(--fw-strong); line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .side-back-room:hover, .side-back-room:focus-visible { background: var(--pill-bg); color: var(--fg); outline: none; }
-.side-new-room { flex: none; width: var(--btn-md); min-width: var(--btn-md); height: var(--btn-md); padding: 0; box-sizing: border-box; border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); font-size: var(--fs-chat); font-weight: var(--fw-strong); line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.side-new-room:hover { background: color-mix(in srgb, var(--ok) 20%, transparent); }
 .waiting-sec { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--border-subtle); }
 .waiting-sec-title { font-family: var(--ui-font); font-size: calc(var(--fs-xs) * var(--side-scale, 1)); font-weight: var(--fw-strong); color: var(--muted); letter-spacing: .08em; padding: 0 2px; }
 .waiting-wrap { display: flex; flex-direction: column; }
@@ -246,23 +244,15 @@ dialog#case-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .answers .icon-btn:hover, .answers .icon-btn:focus-visible { background: var(--pill-bg); color: var(--fg); outline: none; }
 .answers .icon-btn svg { width: var(--ico-sm); height: var(--ico-sm); display: block; flex: none; }
 .answers .icon-btn.nav-toggle, .answers .nav-keys { display: none; }
-.mobile-mode .answers { gap: 4px; padding: 6px; }
-.mobile-mode .answers button { flex: auto; min-width: 0; height: 46px; padding: 0 4px; border-radius: var(--radius-md); font-size: var(--fs-chat); }
-.mobile-mode .answers .sep, .mobile-mode .answers .grow { display: none; }
-.mobile-mode .answers .icon-btn { flex: none; width: 36px; }
-.mobile-mode .answers .icon-btn svg { width: var(--ico-md); height: var(--ico-md); }
 .mobile-mode .answers .nav-toggle { display: inline-flex; border-color: var(--accent); color: color-mix(in srgb, var(--accent) 45%, var(--fg)); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
 .mobile-mode .answers.nav-mode .choices,
 .mobile-mode .answers.nav-mode > .icon-btn { display: none; }
 .mobile-mode .answers.nav-mode .nav-keys { display: contents; }
-.mobile-mode .answers .nav-key { flex: 1 1 0; min-width: 0; font-family: var(--font); font-weight: var(--fw-strong); }
+.mobile-mode .answers .nav-key { flex: 1 1 44px; min-width: 44px; min-height: 44px; height: 46px; padding: 0 6px; border-radius: var(--radius-md); font-family: var(--font); font-size: var(--fs-chat); font-weight: var(--fw-strong); }
 .mobile-mode .answers .nav-key.esc { color: var(--c9); border-color: color-mix(in srgb, var(--danger) 45%, var(--bg)); }
 .mobile-mode .answers .nav-key.enter { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); border-color: var(--accent); color: var(--accent-fg, #fff); }
-.mobile-mode .answers .nav-back.active { width: 44px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); font-weight: var(--fw-strong); }
+.mobile-mode .answers .nav-back.active { min-width: 48px; width: auto; padding: 0 10px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg, #fff); font-weight: var(--fw-strong); }
 
-.mobile-mode .answers.with-topics { height: auto; max-height: none; flex-wrap: wrap; overflow: visible; justify-content: flex-end; }
-.mobile-mode .answers.with-topics .choices { display: flex; flex: 1 0 100%; gap: 4px; }
-.mobile-mode .answers.with-topics .topic-action { min-width: 40px; }
 .mobile-mode .answers.with-topics.nav-mode .choices,
 .mobile-mode .answers.with-topics.nav-mode .topic-action { display: none; }
 
