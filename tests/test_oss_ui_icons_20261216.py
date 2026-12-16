@@ -52,6 +52,10 @@ def test_gpt_display_labels_and_status_icons_present():
         deck_css,
         flags=re.S,
     )
+    assert ".tab .state-dot, .tab .fs-val { display: none; }" not in deck_css
+    assert ".pane.menu-pane .tab .close-btn, .pane.menu-pane .tab .state-dot { display: none; }" in deck_css
+    assert "p.stateBadge.textContent = '';" in deck_js
+    assert "p.stateBadge.hidden = true;" in deck_js
 
 
 def test_thinking_indicator_is_icon_only_with_tooltip():

@@ -3043,9 +3043,9 @@ const deck = {
         p.stateDot.removeAttribute?.('aria-label');
       }
       if (p.stateBadge) {
-        p.stateBadge.textContent = badgeText;
-        p.stateBadge.className = `state-badge ${badgeCls}`;
-        p.stateBadge.hidden = !badgeText || p.isMenuPane;
+        p.stateBadge.textContent = '';
+        p.stateBadge.className = 'state-badge';
+        p.stateBadge.hidden = true;
       }
       if (p.chat) {
         if (rowData && 'pendingAction' in rowData && !p.chat.pendingAction && rowData.pendingAction) {

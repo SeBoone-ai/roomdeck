@@ -177,7 +177,7 @@ svg.ico { width: var(--ico-sm); height: var(--ico-sm); flex: none; display: bloc
 .tab button.danger:hover { background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger); }
 .tab .menu { display: none; }
 .tab .fs-group { display: inline-flex; align-items: center; gap: 0; flex: none; white-space: nowrap; }
-.tab .state-dot, .tab .fs-val { display: none; }
+.tab .fs-val { display: none; }
 .pane iframe.gk { flex: 1; min-height: 0; width: 100%; border: 0; background: #000; }
 .pane.menu-pane .tab .close-btn, .pane.menu-pane .tab .state-dot { display: none; }
 #view { flex: none; position: sticky; bottom: 0; z-index: 2; background: var(--surface-elevated); min-height: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 10px; color: var(--muted); }
