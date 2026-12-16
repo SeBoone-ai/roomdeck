@@ -197,7 +197,7 @@ class SideFontSizeBrowserTests(unittest.TestCase):
 const result = {};
 const side = document.getElementById('side');
 const item = document.querySelector('#side .view .item');
-const secTitle = document.querySelector('#side .sec-title');
+const secTitle = document.querySelector('#side .grp');
 const screen = document.querySelector('.pane .screen');
 const menuPane = document.querySelector('.pane.menu-pane');
 const menuTab = menuPane.querySelector('.tab');
