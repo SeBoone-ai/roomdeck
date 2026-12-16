@@ -43,6 +43,9 @@ const ICONS = {
   splitDown: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 17l-2-2M12 17l2-2"/>',
   splitLeft: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M7 12l2-2M7 12l2 2"/>',
   splitRight: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M17 12l-2-2M17 12l-2 2"/>',
+  cpu: '<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  mem: '<rect x="3" y="6" width="18" height="10" rx="1.5"/><path d="M7 16v3M12 16v3M17 16v3M7 10h2M11 10h2M15 10h2"/>',
+  disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
 };
 function svgIcon(paths, cls = 'ui-svg') {
   const wrap = el('span', cls);
@@ -1561,23 +1564,34 @@ function renderLoad(d) {
   renderMachine();
 }
 
+function buildLocalMetrics(d) {
+  const values = el('span', 'machine-metrics');
+  const item = (iconPaths, label, value, tooltipValue, warn) => {
+    const it = el('span', warn ? 'machine-metric warn' : 'machine-metric');
+    const tip = `${label}: ${tooltipValue}`;
+    it.title = tip;
+    it.setAttribute('aria-label', tip);
+    it.append(svgIcon(iconPaths, 'machine-ico'), el('b', '', value));
+    values.appendChild(it);
+  };
+  const cpuText = !d || d.cpu === null || d.cpu === undefined ? '—' : `${d.cpu}%`;
+  const memText = !d || d.memory === null || d.memory === undefined ? '—' : `${d.memory}%`;
+  const diskText = !d || d.diskFreeGb === null || d.diskFreeGb === undefined ? '—' : `${d.diskFreeGb}GB`;
+  item(ICONS.cpu, 'CPU', cpuText, cpuText, Boolean(d && d.cpu !== null && d.cpu >= 90));
+  item(ICONS.mem, 'Mem', memText, memText, Boolean(d && d.memory !== null && d.memory >= 85));
+  item(ICONS.disk, 'Disk', diskText, `${diskText} free`, Boolean(d && d.diskFreeGb !== null && d.diskFreeGb < 80));
+  return values;
+}
+
 function renderMachine() {
   const box = document.getElementById('load');
-  const d = deck.load;
-  box.textContent = '';
-  if (d) {
-    const pc = el('div', 'mrow');
-    const values = el('span', 'row');
-    const item = (name, value, warn) => {
-      const it = el('span', warn ? 'item warn' : 'item');
-      it.append(el('span', '', name), el('b', '', value));
-      values.appendChild(it);
-    };
-    item('CPU', d.cpu === null ? '—' : `${d.cpu}%`, d.cpu !== null && d.cpu >= 90);
-    item('Mem', d.memory === null ? '—' : `${d.memory}%`, d.memory !== null && d.memory >= 85);
-    item('Disk', d.diskFreeGb === null ? '—' : `${d.diskFreeGb}GB`, d.diskFreeGb !== null && d.diskFreeGb < 80);
-    pc.append(el('b', '', 'Local'), values);
-    box.appendChild(pc);
+  if (box) box.textContent = '';
+  const loadSec = document.getElementById('load-sec');
+  if (loadSec) loadSec.hidden = true;
+  const localHdr = document.getElementById('local-machine-hdr');
+  if (localHdr) {
+    localHdr.textContent = '';
+    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(deck.load));
   }
 }
 
@@ -2917,6 +2931,10 @@ const deck = {
       }
     };
     const renderedDoneBadges = {};
+    const localHdr = el('div', 'grp machine-hdr local-hdr');
+    localHdr.id = 'local-machine-hdr';
+    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(this.load));
+    view.appendChild(localHdr);
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
     for (const role of residents) {
       const fixed = byName[role];
