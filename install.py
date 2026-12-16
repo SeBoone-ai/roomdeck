@@ -59,6 +59,11 @@ FILES = (
     "skills/roomdeck-worker/SKILL.md",
 )
 SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
+PRIOR_SKILL_HASHES = {
+    "roomdeck-talk": {"1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd"},
+    "roomdeck-conductor": {"bee440557eef7898f5469af94505d970cedf5167bd36e778174dee5060c7beb1"},
+    "roomdeck-worker": {"2c7198b9686d7957ca61233185fb2ec8b3df13ea6c59c9502485ea6cea9b0486"},
+}
 
 
 def digest(folder):
@@ -211,7 +216,7 @@ def stop_candidate(build_id):
 
 
 def install_skills(home=None):
-    """Copy bundled RoomDeck skills without overwriting existing user files."""
+    """Copy bundled RoomDeck skills, refreshing only unmodified prior shipped versions."""
     if os.environ.get("ROOMDECK_SKIP_SKILLS") == "1":
         return []
     base = Path(home) if home is not None else Path.home()
@@ -223,8 +228,14 @@ def install_skills(home=None):
         for name in SKILLS:
             src = SOURCE / "skills" / name / "SKILL.md"
             dst = root / name / "SKILL.md"
-            if not src.is_file() or dst.exists() or dst.is_symlink():
+            if not src.is_file() or dst.is_symlink():
                 continue
+            src_bytes = src.read_bytes()
+            src_hash = hashlib.sha256(src_bytes).hexdigest()
+            if dst.exists():
+                dst_hash = hashlib.sha256(dst.read_bytes()).hexdigest()
+                if dst_hash == src_hash or dst_hash not in PRIOR_SKILL_HASHES.get(name, ()):
+                    continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             installed.append(str(dst))

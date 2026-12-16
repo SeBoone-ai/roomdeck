@@ -82,6 +82,30 @@ class ConductorModePackTests(unittest.TestCase):
         self.assertTrue((fake_home / ".agents" / "skills" / "roomdeck-conductor" / "SKILL.md").is_file())
         self.assertTrue((fake_home / ".claude" / "skills" / "roomdeck-conductor" / "SKILL.md").is_file())
 
+    def test_install_skills_upgrades_unmodified_prior_stub(self):
+        fake_home = self.base / "upgrade_home"
+        (fake_home / ".claude").mkdir(parents=True)
+        for root_dir in (fake_home / ".agents" / "skills", fake_home / ".claude" / "skills"):
+            old_stub = root_dir / "roomdeck-talk" / "SKILL.md"
+            old_stub.parent.mkdir(parents=True)
+            old_bytes = subprocess.check_output(
+                ["git", "-C", str(ROOT), "show", "origin/main:skills/roomdeck-talk/SKILL.md"]
+            )
+            old_stub.write_bytes(old_bytes)
+
+        custom = fake_home / ".agents" / "skills" / "roomdeck-conductor" / "SKILL.md"
+        custom.parent.mkdir(parents=True)
+        custom.write_text("user edited conductor\n", encoding="utf-8")
+
+        installed = install.install_skills(home=fake_home)
+        new_talk = (ROOT / "skills" / "roomdeck-talk" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertEqual((fake_home / ".agents" / "skills" / "roomdeck-talk" / "SKILL.md").read_text(encoding="utf-8"), new_talk)
+        self.assertEqual((fake_home / ".claude" / "skills" / "roomdeck-talk" / "SKILL.md").read_text(encoding="utf-8"), new_talk)
+        self.assertIn(str(fake_home / ".agents" / "skills" / "roomdeck-talk" / "SKILL.md"), installed)
+        self.assertIn(str(fake_home / ".claude" / "skills" / "roomdeck-talk" / "SKILL.md"), installed)
+        self.assertEqual(custom.read_text(encoding="utf-8"), "user edited conductor\n")
+        self.assertNotIn(str(custom), installed)
+
     def test_any_cwd_wrappers_and_end_to_end_topics_flow(self):
         self.run_bin("roomdeck-room", "--help", cwd="/tmp")
         self.run_bin("roomdeck-topics", "--help", cwd="/tmp")
