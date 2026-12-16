@@ -58,7 +58,7 @@ Host prerequisites: [Python 3.10+](https://www.python.org/downloads/) and [tmux 
 | **Codex CLI** (OpenAI) | `codex` | [Codex CLI Docs](https://learn.chatgpt.com/docs/codex/cli) · [GitHub](https://github.com/openai/codex) | `codex login` (ChatGPT plan or API key); draft paste, hooks, and chat log parser |
 | **Antigravity CLI** (Google) | `agy` | [Get Started (CLI)](https://antigravity.google/docs/getting-started/?tab=cli) | Google Account sign-in; chat log parser |
 | **Grok CLI** (xAI) | `grok` | [Terminal UI Docs](https://docs.grok.com/build/overview) | Account sign-in (`grok` / `grok login --device-auth` or `XAI_API_KEY`); interactive TUI |
-| **Cursor** *(optional)* | `cursor-agent` / `agent` | [Agents / CLI Docs](https://docs.grok.com/build/overview) | Optional custom client in `config.json`; supported in usage widget |
+| **Cursor** *(optional)* | `cursor-agent` / `agent` | [Cursor CLI](https://cursor.com/cli) | Optional custom client in `config.json`; supported in usage widget |
 | **Vercel AI Gateway** *(optional)* | — | [AI Gateway Docs](https://vercel.com/docs/ai-gateway) | Optional prepaid API credit tracking in usage widget |
 
 See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) to wire local usage/quota bars for any of the providers above.
