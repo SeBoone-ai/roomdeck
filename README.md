@@ -56,6 +56,8 @@ With `rooms.clients`, map a room type to its executable and arguments. The new-r
 {"agents":[{"label":"Claude","ok":true,"windows":[{"win":"5h","pct":24,"reset":1800000000}]}]}
 ```
 
+See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) for the full JSON contract and per-agent fetch recipes (you can pass that guide to your AI and have it wire only the providers you use).
+
 ## How RoomDeck is maintained / 保守しやすい理由
 
 The platform entry points share the same Python installer. Updates replace program files as a unit. Configuration and terminal sessions live outside the installed program. The room lifecycle is in [room.py](roomdeck/room.py), the HTTP and terminal stream in [server.py](roomdeck/server.py), and browser behavior in [static/](roomdeck/static/). [Tests](tests/) cover these boundaries and the installation lifecycle.
