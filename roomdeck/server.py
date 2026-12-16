@@ -990,10 +990,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ready":
                 return self._send(200, {"buildId": build_id()})
             if path == "/api/rooms":
+                rows = room_rows()
                 return self._send(
                     200,
                     {
-                        "rooms": room_rows(),
+                        "rooms": rows,
+                        "conductor": any(r["name"] == room.CONDUCTOR for r in rows),
                         "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
                         "clients": room.available_clients(),
                         "taskClients": room.task_clients(),
@@ -1005,12 +1007,14 @@ class Handler(BaseHTTPRequestHandler):
                     },
                 )
             if path == "/api/snapshot":
+                rows = room_rows()
                 try:
                     usage_data = usage()
                 except (OSError, ValueError):
                     usage_data = None
                 return self._send_json_etag({
-                    "rooms": room_rows(),
+                    "rooms": rows,
+                    "conductor": any(r["name"] == room.CONDUCTOR for r in rows),
                     "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
                     "clients": room.available_clients(),
                     "taskClients": room.task_clients(),

@@ -135,7 +135,8 @@ def clients():
 
 
 def client_path():
-    paths = [*os.get_exec_path(), str(Path.home() / ".local/bin"), str(Path.home() / ".npm-global/bin"),
+    bin_dir = str(Path(__file__).resolve().parents[1] / "bin")
+    paths = [bin_dir, *os.get_exec_path(), str(Path.home() / ".local/bin"), str(Path.home() / ".npm-global/bin"),
              "/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"]
     return os.pathsep.join(dict.fromkeys(paths))
 
@@ -609,6 +610,31 @@ def set_summary(room, text):
     return _set_room_option(room, "@room_summary", clean_label(text)[:SUMMARY_MAX])
 
 
+def send_text(room, text, *, enter=True):
+    check_session(room)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise RoomError("send requires non-empty text without NUL bytes", EXIT_INVALID)
+    if "\n" in text or len(text) > 500:
+        buf = f"send-{uuid.uuid4().hex[:12]}"
+        loaded = tmux("load-buffer", "-b", buf, "-", input_text=text)
+        if loaded.returncode:
+            raise RoomError(loaded.stderr.strip() or "load-buffer failed", EXIT_TMUX)
+        pasted = tmux("paste-buffer", "-p", "-d", "-b", buf, "-t", f"={room}:")
+        if pasted.returncode:
+            tmux("delete-buffer", "-b", buf)
+            raise RoomError(pasted.stderr.strip() or "paste-buffer failed", EXIT_TMUX)
+    else:
+        sent = tmux("send-keys", "-t", f"={room}:", "-l", "--", text)
+        if sent.returncode:
+            raise RoomError(sent.stderr.strip() or "send-keys failed", EXIT_TMUX)
+    if enter:
+        time.sleep(0.05)
+        cr = tmux("send-keys", "-t", f"={room}:", "Enter")
+        if cr.returncode:
+            raise RoomError(cr.stderr.strip() or "send-keys Enter failed", EXIT_TMUX)
+    return True
+
+
 def attach(room):
     check_session(room)
     sock = socket_path()
@@ -623,7 +649,7 @@ def main(argv=None):
     p.add_argument("--dir")
     p.add_argument("--name", default="")
     p.add_argument("--detach", action="store_true")
-    p.add_argument("--role", choices=["main", "watch"])
+    p.add_argument("--role", choices=["main", "conductor", "watch"])
     p = sub.add_parser("ls")
     p.add_argument("--all", action="store_true")
     p.add_argument("--json", action="store_true")
@@ -637,6 +663,10 @@ def main(argv=None):
     p = sub.add_parser("mark-closed")
     p.add_argument("room", nargs="?")
     p.add_argument("--clear", action="store_true")
+    p = sub.add_parser("send")
+    p.add_argument("room")
+    p.add_argument("text")
+    p.add_argument("--no-enter", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "open":
@@ -660,6 +690,8 @@ def main(argv=None):
             close_room(args.room, args.force)
         elif args.cmd == "mark-closed":
             print(mark_closed(args.room, args.clear))
+        elif args.cmd == "send":
+            send_text(args.room, args.text, enter=not args.no_enter)
     except RoomError as exc:
         print(f"room: {exc}", file=sys.stderr)
         return exc.code

@@ -29,6 +29,8 @@ FILES = (
     "launch.ps1",
     "bin/deck-hook",
     "bin/roomdeck-ask",
+    "bin/roomdeck-room",
+    "bin/roomdeck-topics",
     "roomdeck/__init__.py",
     "roomdeck/ask_store.py",
     "roomdeck/chat.py",
@@ -221,7 +223,7 @@ def install_skills(home=None):
         for name in SKILLS:
             src = SOURCE / "skills" / name / "SKILL.md"
             dst = root / name / "SKILL.md"
-            if not src.is_file() or dst.exists():
+            if not src.is_file() or dst.exists() or dst.is_symlink():
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
@@ -229,7 +231,43 @@ def install_skills(home=None):
     return installed
 
 
-def install(stop):
+def ensure_conductor_rooms(folder, values, client=None):
+    """Open main and conductor rooms for opt-in Conductor Mode if not already running."""
+    env_keys = ("ROOMDECK_STATE", "ROOMDECK_TMUX_SOCKET", "ROOMDECK_CONFIG", "PATH")
+    saved = {k: os.environ.get(k) for k in env_keys}
+    inserted = str(folder) not in sys.path
+    if inserted:
+        sys.path.insert(0, str(folder))
+    try:
+        for k in env_keys:
+            os.environ[k] = values[k]
+        from roomdeck import room, topics
+        avail = room.available_clients()
+        if client:
+            if client not in avail:
+                raise ValueError(f"Client {client!r} is not available (found: {', '.join(avail)})")
+            chosen = client
+        else:
+            chosen = next((c for c in ("claude", "codex", "agy") if c in avail), "shell")
+        existing = {r["name"] for r in room.sessions()}
+        home_dir = str(Path.home())
+        if "main" not in existing:
+            room.open_room(chosen, home_dir, role="main")
+        if "conductor" not in existing:
+            room.open_room(chosen, home_dir, role="conductor")
+        topics.refresh_card()
+        return chosen
+    finally:
+        if inserted and str(folder) in sys.path:
+            sys.path.remove(str(folder))
+        for k, prev in saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
+def install(stop, *, conductor=False, client=None):
     old = running()
     if stop:
         if old:
@@ -251,6 +289,9 @@ def install(stop):
     install_skills()
     if (old and folder == old[0] and values["ROOMDECK_LAUNCH_KEY"] == old[1]["ROOMDECK_LAUNCH_KEY"]
             and ready(old[1])):
+        if conductor:
+            ensure_conductor_rooms(folder, old[1], client=client)
+            print("Conductor Mode rooms ready: main, conductor")
         print(f"RoomDeck already running: {origin(port)}/")
         return
 
@@ -273,13 +314,21 @@ def install(stop):
         raise
     finally:
         link.unlink(missing_ok=True)
+    if conductor:
+        ensure_conductor_rooms(folder, values, client=client)
+        print("Conductor Mode rooms ready: main, conductor")
     print(f"RoomDeck ready: {origin(port)}/")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--conductor", action="store_true",
+                        help="open main and conductor rooms for Talk/Conductor/Worker mode")
+    parser.add_argument("--client", default="",
+                        help="AI client for --conductor rooms (default: auto-detect)")
     args = parser.parse_args()
+    conductor = args.conductor or os.environ.get("ROOMDECK_CONDUCTOR") == "1"
     if not shutil.which("tmux"):
         raise ValueError("RoomDeck requires tmux 3.2 or newer in this environment.")
     version = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=5)
@@ -290,7 +339,7 @@ def main():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (DATA / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        install(args.stop)
+        install(args.stop, conductor=conductor, client=args.client or None)
 
 
 if __name__ == "__main__":

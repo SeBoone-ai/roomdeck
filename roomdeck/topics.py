@@ -386,6 +386,58 @@ def tickets():
     return sorted(items, key=lambda item: item.get("created", ""))
 
 
+def overview():
+    """Return a snapshot of active jobs, open tickets, reports, asks, and rooms."""
+    jobs = read_json(folder() / "traffic", {})
+    active_jobs = {k: v for k, v in jobs.items() if isinstance(v, dict) and not v.get("released")}
+    reports = []
+    reports_dir = folder() / "reports"
+    if reports_dir.is_dir():
+        for path in sorted(reports_dir.glob("*.json")):
+            data = read_json(path)
+            if isinstance(data, dict):
+                reports.append(data)
+    reports.sort(key=lambda r: r.get("ts", ""))
+    raw_asks = [ask_store.normalize(a) for a in ask_store.read_raw_asks() if isinstance(a, dict)]
+    asks = [a for a in raw_asks if a.get("kind") != "proposal"]
+    proposals = [a for a in raw_asks if a.get("kind") == "proposal"]
+    try:
+        open_rooms = [r for r in room.sessions() if r.get("room")]
+    except (OSError, room.RoomError):
+        open_rooms = []
+    active, waiting, pending = card()
+    return {
+        "card": {"active": active, "waiting": waiting, "pending": pending},
+        "active_jobs": active_jobs,
+        "open_tickets": [t for t in tickets() if t.get("state") in ("receipt", "ready")],
+        "reports": reports,
+        "asks": asks,
+        "proposals": proposals,
+        "rooms": [{"name": r["name"], "label": r.get("label", ""), "cwd": r.get("cwd", "")} for r in open_rooms],
+    }
+
+
+def _format_overview(data):
+    lines = ["## Active"]
+    lines.append(data["card"]["active"])
+    lines.append("\n## Rooms")
+    if data["rooms"]:
+        for r in data["rooms"]:
+            label = f" ({r['label']})" if r["label"] else ""
+            lines.append(f"- {r['name']}{label}: {r['cwd']}")
+    else:
+        lines.append("none")
+    lines.append("\n## Remind")
+    lines.append(f"asks={len(data['asks'])} proposals={len(data['proposals'])}")
+    lines.append("\n## Reports")
+    if data["reports"]:
+        for rep in data["reports"][-10:]:
+            lines.append(f"- [{rep.get('room', '?')}] {rep.get('kind', '?')} {rep.get('key', '?')}: {rep.get('summary', '')}")
+    else:
+        lines.append("none")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="roomdeck.topics")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -428,6 +480,9 @@ def main(argv=None):
 
     sub.add_parser("tickets")
 
+    ov_cmd = sub.add_parser("overview")
+    ov_cmd.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     if args.cmd == "tickets":
         print(json.dumps(tickets(), ensure_ascii=False))
@@ -461,6 +516,9 @@ def main(argv=None):
         publish(args.active, args.asks, args.pending)
     elif args.cmd == "accept":
         print(accept(args.id))
+    elif args.cmd == "overview":
+        data = overview()
+        print(json.dumps(data, ensure_ascii=False) if args.json else _format_overview(data))
 
 
 if __name__ == "__main__":
