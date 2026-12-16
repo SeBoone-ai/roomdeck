@@ -467,9 +467,17 @@ details.think .body { color: var(--muted); }
   0%, 60%, 100% { opacity: 0.35; transform: translateY(0) scale(0.88); }
   30% { opacity: 1; transform: translateY(-4px) scale(1.22); }
 }
+@keyframes chat-thinking-icon-pulse {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+@keyframes chat-thinking-dot-pulse {
+  0%, 60%, 100% { opacity: 0.35; }
+  30% { opacity: 1; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .chat-thinking-dot { animation: none; opacity: 0.75; transform: none; }
-  .chat-thinking-icon { animation: none; opacity: 0.9; transform: none; }
+  .chat-thinking-dot { animation: chat-thinking-dot-pulse 1.35s ease-in-out infinite; transform: none; }
+  .chat-thinking-icon { animation: chat-thinking-icon-pulse 1.6s ease-in-out infinite; transform: none; }
 }
 .chat-status, .chat-note { align-self: center; font-size: var(--fs-sm); color: var(--muted); padding: 6px 8px; text-align: center; }
 
