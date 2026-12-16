@@ -267,12 +267,44 @@ def test_thinking_indicator_css_and_no_badge_animation():
     assert ".chat-thinking-dot" in shared_css
     assert "@keyframes chat-thinking-float" in shared_css
     assert "@keyframes chat-thinking-wave" in shared_css
+    assert "@keyframes chat-thinking-icon-pulse" in shared_css
+    assert "@keyframes chat-thinking-dot-pulse" in shared_css
     assert "var(--muted)" in shared_css
-    assert re.search(
-        r"@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{[^}]*\.chat-thinking-dot\s*\{[^}]*animation:\s*none",
+
+    for kf_name in ("chat-thinking-icon-pulse", "chat-thinking-dot-pulse"):
+        kf_match = re.search(
+            rf"@keyframes\s+{kf_name}\s*\{{(?P<body>(?:\s*[^{{}}]+\{{[^{{}}]*\}})+)\s*\}}",
+            shared_css,
+            flags=re.S,
+        )
+        assert kf_match, f"@keyframes {kf_name} block must exist"
+        assert "transform" not in kf_match.group("body"), (
+            f"@keyframes {kf_name} must pulse opacity only without transform"
+        )
+
+    reduced_match = re.search(
+        r"@media\s*\(\s*prefers-reduced-motion:\s*reduce\s*\)\s*\{(?P<body>(?:\s*[^{}]+\{[^{}]*\})+)\s*\}",
         shared_css,
         flags=re.S,
-    ), "prefers-reduced-motion fallback must disable dot animation"
+    )
+    assert reduced_match, "prefers-reduced-motion block must exist"
+    reduced_body = reduced_match.group("body")
+    assert re.search(r"\.chat-thinking-dot\s*\{[^}]*transform:\s*none", reduced_body, flags=re.S), (
+        "prefers-reduced-motion fallback must disable dot motion"
+    )
+    assert re.search(
+        r"\.chat-thinking-dot\s*\{[^}]*animation:\s*chat-thinking-dot-pulse\b",
+        reduced_body,
+        flags=re.S,
+    ), "prefers-reduced-motion fallback must keep motionless opacity pulse on dots"
+    assert re.search(r"\.chat-thinking-icon\s*\{[^}]*transform:\s*none", reduced_body, flags=re.S), (
+        "prefers-reduced-motion fallback must disable icon motion"
+    )
+    assert re.search(
+        r"\.chat-thinking-icon\s*\{[^}]*animation:\s*chat-thinking-icon-pulse\b",
+        reduced_body,
+        flags=re.S,
+    ), "prefers-reduced-motion fallback must keep motionless opacity pulse on icon"
 
     for line in deck_css.splitlines():
         if ".state-badge" in line or ".state-dot" in line:
