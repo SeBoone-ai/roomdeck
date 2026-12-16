@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import json
 import os
@@ -83,15 +84,41 @@ class ConductorModePackTests(unittest.TestCase):
         self.assertTrue((fake_home / ".claude" / "skills" / "roomdeck-conductor" / "SKILL.md").is_file())
 
     def test_install_skills_upgrades_unmodified_prior_stub(self):
+        prior_talk_stub = (
+            "---\n"
+            "name: roomdeck-talk\n"
+            "description: Front-desk Talk (main) and shared RoomDeck etiquette. Use in the main Talk room to keep replies concise, surface one-click question buttons, open deliverables in the side viewer, and hand off execution to the conductor via direct-pass.\n"
+            "---\n\n"
+            "# RoomDeck Talk (Front Desk & Shared Etiquette)\n\n"
+            "This skill defines lightweight, non-destructive RoomDeck conventions for the front-desk `main` (\"Talk\") room. It complements your existing persona and user instructions without overriding them.\n\n"
+            "## Core Habits\n\n"
+            "- **Use native question tools for choices:** Whenever you ask the user to pick between options, call your CLI's structured question tool (`AskUserQuestion`, `request_user_input_async`, or `ask_question`). RoomDeck renders those as one-click buttons in the chat UI.\n"
+            "- **Conclusion first, short bullets:** Start with a 1–3 line conclusion. Keep bullet points short and scannable.\n"
+            "- **Plain copy-paste blocks:** When providing text for the user to copy (messages, drafts, commands), place it in a plain ```text fenced code block with no leading `>` quotes or extra indentation.\n"
+            "- **Link deliverables:** Include the local file path or URL of generated reports, docs, or HTML previews so the user can open them directly in RoomDeck's side-by-side viewer.\n"
+            "- **Chat-first, terminal for debugging:** Treat the RoomDeck chat view as the primary workspace; switch to the terminal pane only when inspecting raw TUI output or debugging an issue.\n\n"
+            "## Handing Off Work to Conductor\n\n"
+            "When `conductor` mode is active and the user agrees on a concrete implementation or multi-step task, hand it off instead of crowding Talk's context:\n\n"
+            "```bash\n"
+            "python3 -m roomdeck.topics direct-pass \\\n"
+            "  --why \"<goal and reason>\" \\\n"
+            "  --ctx \"<key constraints or file paths>\" \\\n"
+            "  --out \"<expected deliverable>\" \\\n"
+            "  --done \"<observable definition of done>\"\n"
+            "```\n\n"
+            "After handing off, confirm briefly to the user that the task was passed to `conductor` and keep Talk available for conversation or Remind decisions.\n"
+        ).encode("utf-8")
+        self.assertIn(
+            hashlib.sha256(prior_talk_stub).hexdigest(),
+            install.PRIOR_SKILL_HASHES["roomdeck-talk"],
+        )
+
         fake_home = self.base / "upgrade_home"
         (fake_home / ".claude").mkdir(parents=True)
         for root_dir in (fake_home / ".agents" / "skills", fake_home / ".claude" / "skills"):
             old_stub = root_dir / "roomdeck-talk" / "SKILL.md"
             old_stub.parent.mkdir(parents=True)
-            old_bytes = subprocess.check_output(
-                ["git", "-C", str(ROOT), "show", "origin/main:skills/roomdeck-talk/SKILL.md"]
-            )
-            old_stub.write_bytes(old_bytes)
+            old_stub.write_bytes(prior_talk_stub)
 
         custom = fake_home / ".agents" / "skills" / "roomdeck-conductor" / "SKILL.md"
         custom.parent.mkdir(parents=True)
@@ -215,6 +242,59 @@ class ConductorModePackTests(unittest.TestCase):
         self.assertIn("main", names)
         self.assertIn("conductor", names)
         self.assertTrue((self.state / "status.md").is_file())
+
+    def test_conductor_bootstrap_uses_ai_client_for_main_and_conductor(self):
+        source = self.base / "src_ai"
+        source.mkdir()
+        for name in ("launch.sh", "launch.ps1", "install.py"):
+            shutil.copy2(ROOT / name, source / name)
+        for sub in ("roomdeck", "bin", "skills"):
+            shutil.copytree(ROOT / sub, source / sub)
+
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+
+        tools = self.base / "tools_ai"
+        tools.mkdir()
+        for name in ("tmux", "python3", "bash", "sh", "dirname"):
+            (tools / name).symlink_to(shutil.which(name))
+        fake_claude = tools / "claude"
+        fake_claude.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+        fake_claude.chmod(0o755)
+
+        launch_env = dict(
+            HOME=self.env["HOME"],
+            SHELL="/bin/sh",
+            PATH=str(tools),
+            ROOMDECK_CONFIG=self.env["ROOMDECK_CONFIG"],
+            ROOMDECK_STATE=str(self.state),
+            ROOMDECK_PORT=str(port),
+            TERM="xterm",
+        )
+
+        proc = subprocess.run(
+            ["/bin/sh", "launch.sh", "--conductor"],
+            cwd=source,
+            env=launch_env,
+            capture_output=True,
+            text=True,
+            timeout=35,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            conn.request("GET", "/api/rooms")
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200)
+            payload = json.load(res)
+        finally:
+            conn.close()
+
+        by_name = {r["name"]: r for r in payload["rooms"]}
+        self.assertEqual(by_name["main"]["client"], "claude")
+        self.assertEqual(by_name["conductor"]["client"], "claude")
 
 
 if __name__ == "__main__":

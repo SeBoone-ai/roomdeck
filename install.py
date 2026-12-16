@@ -183,8 +183,9 @@ def settings(port):
     return dict(values, ROOMDECK_LAUNCH_KEY=signature, ROOMDECK_BUILD_ID=uuid.uuid4().hex)
 
 
-def start(folder, values):
-    args = [arg for k, v in values.items() for arg in ("-e", f"{k}={v}")]
+def start(folder, values, *, no_first_room=False):
+    env_values = dict(values, ROOMDECK_NO_FIRST_ROOM="1") if no_first_room else values
+    args = [arg for k, v in env_values.items() for arg in ("-e", f"{k}={v}")]
     result = control("new-session", "-d", "-s", "web", "-c", str(folder), *args,
                      "--", sys.executable, "-I", "-B", str(folder / "install.py"), "--serve")
     if result.returncode:
@@ -310,7 +311,7 @@ def install(stop, *, conductor=False, client=None):
         stop_web()
     link = DATA / (".current-" + uuid.uuid4().hex)
     try:
-        start(folder, values)
+        start(folder, values, no_first_room=conductor)
         if CURRENT.resolve() != folder:
             link.symlink_to(folder)
             link.replace(CURRENT)
@@ -359,7 +360,7 @@ if __name__ == "__main__":
             os.dup2(log.fileno(), 2)
         sys.path.insert(0, str(SOURCE))
         from roomdeck import server
-        server.main(first_room=True)
+        server.main(first_room=os.environ.get("ROOMDECK_NO_FIRST_ROOM") != "1")
     else:
         try:
             main()
