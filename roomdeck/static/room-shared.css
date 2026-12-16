@@ -452,46 +452,24 @@ details.think .body { color: var(--muted); }
 .queued-btn.cancel { color: var(--muted); }
 .chat-thinking-indicator { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: var(--fw-strong); color: var(--fg); padding: 4px 2px; }
 .chat-thinking-indicator.is-inline { padding: 0; font-size: inherit; color: inherit; }
-.chat-thinking-wave { display: inline-block; color: var(--accent); font-weight: var(--fw-strong); animation: chat-thinking-float 1.3s ease-in-out infinite; }
-.chat-thinking-indicator.is-inline .chat-thinking-wave { color: currentColor; }
-.chat-thinking-label {
-  display: inline-block;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--fg) 78%, var(--bg)) 0%, var(--fg) 35%, var(--accent) 52%, var(--fg) 68%, color-mix(in srgb, var(--fg) 78%, var(--bg)) 100%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: chat-thinking-shimmer 1.8s linear infinite;
-}
-.chat-thinking-indicator.is-inline .chat-thinking-label {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--warn) 78%, var(--bg)) 0%, var(--warn) 40%, var(--fg) 54%, var(--warn) 68%, color-mix(in srgb, var(--warn) 78%, var(--bg)) 100%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.chat-thinking-dots { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; }
+.chat-thinking-icon { width: 15px; height: 15px; flex: none; color: var(--accent); animation: chat-thinking-float 1.3s ease-in-out infinite; }
+.chat-thinking-indicator.is-inline .chat-thinking-icon { width: 14px; height: 14px; color: currentColor; }
+.chat-thinking-dots { display: inline-flex; align-items: center; gap: 4px; margin-left: 1px; }
 .chat-thinking-dot { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--accent); opacity: 0.35; animation: chat-thinking-wave 1.05s ease-in-out infinite; }
 .chat-thinking-indicator.is-inline .chat-thinking-dot { width: 5.5px; height: 5.5px; background: currentColor; }
 .chat-thinking-dot:nth-child(2) { animation-delay: 0.16s; }
 .chat-thinking-dot:nth-child(3) { animation-delay: 0.32s; }
 @keyframes chat-thinking-float {
   0%, 100% { opacity: 0.82; transform: translateY(0) scale(1); }
-  50% { opacity: 1; transform: translateY(-3.5px) scale(1.18); }
-}
-@keyframes chat-thinking-shimmer {
-  0% { background-position: 120% 50%; }
-  100% { background-position: -100% 50%; }
+  50% { opacity: 1; transform: translateY(-2.5px) scale(1.14); }
 }
 @keyframes chat-thinking-wave {
   0%, 60%, 100% { opacity: 0.35; transform: translateY(0) scale(0.88); }
-  30% { opacity: 1; transform: translateY(-5px) scale(1.25); }
+  30% { opacity: 1; transform: translateY(-4px) scale(1.22); }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-thinking-dot { animation: none; opacity: 0.75; transform: none; }
-  .chat-thinking-wave { animation: none; opacity: 0.9; transform: none; }
-  .chat-thinking-label { animation: none; background: none; color: var(--fg); -webkit-text-fill-color: currentColor; }
-  .chat-thinking-indicator.is-inline .chat-thinking-label { color: currentColor; }
+  .chat-thinking-icon { animation: none; opacity: 0.9; transform: none; }
 }
 .chat-status, .chat-note { align-self: center; font-size: var(--fs-sm); color: var(--muted); padding: 6px 8px; text-align: center; }
 
@@ -518,6 +496,7 @@ details.think .body { color: var(--muted); }
 .q-rec-star { width: var(--ico-sm); height: var(--ico-sm); color: var(--warn); flex: none; }
 
 .chat-lb { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: rgba(6, 10, 18, .97); padding: 0; border: 0; max-width: 100vw; max-height: 100vh; }
+dialog.chat-lb:not([open]) { display: none; }
 .chat-lb::backdrop { background: rgba(0, 0, 0, .82); }
 .chat-lb-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px; }
 .chat-lb-cap { flex: 1; min-width: 0; font-family: var(--ui-font); font-size: var(--fs-sm); color: var(--fg); overflow-wrap: anywhere; }

@@ -35,11 +35,11 @@ const CHAT_ICONS = {
   claude: '<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5L4.2 16.5"/>',
   grok: '<circle cx="12" cy="12" r="8"/><path d="M8.5 15.5l7-7"/>',
 };
-const CLI_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok' };
+const CLI_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok' };
 const CLI_BRANDS = {
   claude: { label: 'Claude', icon: 'claude', cls: 'cli-claude' },
   agy: { label: 'Antigravity', icon: 'ai', cls: 'cli-agy' },
-  codex: { label: 'Codex', icon: 'term', cls: 'cli-codex' },
+  codex: { label: 'GPT', icon: 'term', cls: 'cli-codex' },
   grok: { label: 'Grok', icon: 'grok', cls: 'cli-grok' },
 };
 
@@ -77,13 +77,12 @@ function chatDiv(cls, text) {
 function createThinkingIndicator({ extraClass = '', text = '考え中' } = {}) {
   const el = chatDiv(extraClass ? `chat-thinking-indicator ${extraClass}` : 'chat-thinking-indicator');
   el.setAttribute('aria-live', 'polite');
-  const wave = document.createElement('span');
-  wave.className = 'chat-thinking-wave';
-  wave.setAttribute('aria-hidden', 'true');
-  wave.textContent = '∿';
-  const label = document.createElement('span');
-  label.className = 'chat-thinking-label';
-  label.textContent = text;
+  el.dataset.status = 'thinking';
+  if (text) {
+    el.title = text;
+    el.setAttribute('aria-label', text);
+  }
+  const icon = chatIcon('ai', 'ci chat-thinking-icon');
   const dots = document.createElement('span');
   dots.className = 'chat-thinking-dots';
   dots.setAttribute('aria-hidden', 'true');
@@ -92,7 +91,7 @@ function createThinkingIndicator({ extraClass = '', text = '考え中' } = {}) {
     dot.className = 'chat-thinking-dot';
     dots.append(dot);
   }
-  el.append(wave, label, dots);
+  el.append(icon, dots);
   return el;
 }
 
