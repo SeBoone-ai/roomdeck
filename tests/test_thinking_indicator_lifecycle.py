@@ -263,7 +263,9 @@ def test_thinking_indicator_css_and_no_badge_animation():
     deck_css = DECK_CSS.read_text(encoding="utf-8")
 
     assert ".chat-thinking-indicator" in shared_css
+    assert ".chat-thinking-icon" in shared_css
     assert ".chat-thinking-dot" in shared_css
+    assert "@keyframes chat-thinking-float" in shared_css
     assert "@keyframes chat-thinking-wave" in shared_css
     assert "var(--muted)" in shared_css
     assert re.search(

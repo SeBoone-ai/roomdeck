@@ -2,7 +2,7 @@
 
 const KEYMAP = { Escape: 'Escape', Backspace: 'BSpace', Delete: 'DC', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left',
   ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
-const CLIENT_LABELS = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok', shell: 'シェル' };
+const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'シェル' };
 function roomDisplayName(name) {
   return name === 'main' ? 'Talk' : name;
 }
@@ -68,6 +68,34 @@ const ASK_DECISION_TOASTS = {
 const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
 const STATE_BADGE_TEXT = { working: 'Working', input: 'Idle', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
 const STATE_BADGE_CLASS = { working: 'is-working', input: 'is-idle', approval: 'is-approval', standby: 'is-idle', ended: 'is-exited', unknown: 'is-error' };
+const STATUS_ICONS = {
+  working: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+  approval: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/>',
+  waiting: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  unknown: '<path d="M10.3 4.3L2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/>',
+  ended: '<circle cx="12" cy="12" r="8"/><path d="M9.5 9.5l5 5"/>',
+  input: '<circle cx="12" cy="12" r="5"/>',
+  standby: '<circle cx="12" cy="12" r="5"/>',
+  idle: '<circle cx="12" cy="12" r="5"/>',
+  active: '<circle cx="12" cy="12" r="5" fill="currentColor"/>',
+};
+function setStatusIcon(target, statusKey, tooltip) {
+  if (!target) return;
+  const key = STATUS_ICONS[statusKey] ? statusKey : 'idle';
+  target.dataset.status = statusKey || '';
+  if (tooltip) {
+    target.title = tooltip;
+    target.setAttribute?.('aria-label', tooltip);
+  } else {
+    target.title = '';
+    target.removeAttribute?.('title');
+    target.removeAttribute?.('aria-label');
+  }
+  if (target.dataset.statusIcon !== key) {
+    target.dataset.statusIcon = key;
+    target.innerHTML = `<svg class="status-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${STATUS_ICONS[key]}</svg>`;
+  }
+}
 const REPORTS = [];
 const HISTORY_STEP = 500;
 const HISTORY_MAX = 2000;
@@ -2845,8 +2873,12 @@ const deck = {
       const detail = roomDetail(name, label);
       const labelText = [roomDisplayName(name), detail].filter(Boolean).join('　');
       if (name === 'main') item.title = 'Talk';
-      const dot = el('span', dotCls);
-      dot.title = stateText;
+      const dot = el('span', `${dotCls} status-icon`);
+      const rowStatus = dotCls.includes(' r') ? 'approval'
+        : dotCls.includes(' y') ? 'waiting'
+        : dotCls.includes(' g') ? (stateText === '作業中' ? 'working' : 'active')
+        : (stateText === '止まっています' ? 'ended' : 'idle');
+      setStatusIcon(dot, rowStatus, stateText);
       item.append(dot, el('span', isPrivate ? 'n head' : 'n', labelText));
       if (isWaiting) item.append(el('span', 'pill-mini pill-wait', '回答待ち'));
       if (alertText) item.append(el('span', 'alert', alertText));
@@ -2885,9 +2917,6 @@ const deck = {
       }
     };
     const renderedDoneBadges = {};
-    const residentGrp = el('div', 'grp');
-    residentGrp.appendChild(el('span', '', '常設ルーム'));
-    view.appendChild(residentGrp);
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
     for (const role of residents) {
       const fixed = byName[role];
@@ -2912,11 +2941,6 @@ const deck = {
       view.appendChild(row);
     }
     const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
-    if (workRooms.length) {
-      const workGrp = el('div', 'grp');
-      workGrp.appendChild(el('span', '', 'ローカル作業ルーム'));
-      view.appendChild(workGrp);
-    }
     const waitingSet = new Set(this.waitingRooms().map(r => r.name));
     appendGroupedRooms(
       workRooms,
@@ -2994,9 +3018,10 @@ const deck = {
       const state = rowData ? rowData.state : '';
       const activeAction = rowData?.pendingAction || p.chat?.pendingAction || null;
       const dotState = activeAction ? 'approval' : state;
-      p.stateDot.className = dotState ? `dot state-dot on state-${dotState}` : 'dot state-dot';
+      p.stateDot.className = dotState ? `dot state-dot status-icon on state-${dotState}` : 'dot state-dot status-icon';
+      p.stateDot.hidden = !dotState || p.isMenuPane;
       const cliRaw = p.chat?.cli || rowData?.cli || rowData?.client || '';
-      const cliLabel = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', grok: 'Grok' }[cliRaw] || '';
+      const cliLabel = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok' }[cliRaw] || '';
       if (p.cliBadge) {
         p.cliBadge.textContent = cliLabel;
         p.cliBadge.hidden = !cliLabel || p.isMenuPane;
@@ -3006,6 +3031,16 @@ const deck = {
       if (activeAction) {
         badgeText = activeAction.kind === 'question' ? '質問待ち' : '承認待ち';
         badgeCls = 'is-approval';
+      }
+      if (dotState && !p.isMenuPane) {
+        setStatusIcon(p.stateDot, dotState, badgeText);
+      } else {
+        p.stateDot.dataset.status = '';
+        p.stateDot.dataset.statusIcon = '';
+        p.stateDot.innerHTML = '';
+        p.stateDot.title = '';
+        p.stateDot.removeAttribute?.('title');
+        p.stateDot.removeAttribute?.('aria-label');
       }
       if (p.stateBadge) {
         p.stateBadge.textContent = badgeText;
@@ -3039,7 +3074,7 @@ const deck = {
     if (!isPersonalWorkRoom(name) || !sessionRef) return;
     const pane = this.panes.find(p => p.room === name);
     const row = Array.isArray(this.rooms) ? this.rooms.find(r => r.name === name) : null;
-    const cliNames = { agy: 'Antigravity', claude: 'Claude', codex: 'Codex', gemini: 'Gemini', grok: 'Grok', shell: 'Shell' };
+    const cliNames = { agy: 'Antigravity', claude: 'Claude', codex: 'GPT', gemini: 'Gemini', grok: 'Grok', shell: 'Shell' };
     const cliRaw = pane?.chat?.cli || row?.client || '';
     const cliBase = cliRaw.split(':')[0];
     const cliLabel = cliNames[cliBase] || cliRaw;
@@ -3268,24 +3303,6 @@ const deck = {
         const anyChat = [...roomNames].some(r => ChatMode.pref(r) === 'chat');
         setAllMode(anyChat ? 'term' : 'chat');
       };
-    }
-    const usageToggle = document.getElementById('usage-toggle');
-    const usageSec = document.getElementById('usage-sec');
-    if (usageToggle && usageSec) {
-      const applyUsageCollapsed = collapsed => {
-        usageSec.classList.toggle('is-collapsed', collapsed);
-        usageToggle.setAttribute('aria-expanded', String(!collapsed));
-        const chev = usageToggle.querySelector('.sec-chev');
-        if (chev) chev.textContent = collapsed ? '▸' : '▾';
-      };
-      applyUsageCollapsed(Boolean(store.get('usageCollapsed', false)));
-      const toggleUsage = () => {
-        const next = !usageSec.classList.contains('is-collapsed');
-        store.set('usageCollapsed', next);
-        applyUsageCollapsed(next);
-      };
-      usageToggle.onclick = toggleUsage;
-      usageToggle.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleUsage(); } };
     }
     if (chatAllBtn) {
       chatAllBtn.onclick = () => {

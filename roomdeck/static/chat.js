@@ -1466,7 +1466,7 @@ class ChatView {
 
   ensureToolGroup(body) {
     if (!this.toolGroup || this.toolGroup.parentElement !== body) {
-      this.toolGroup = this.block('tool-group st-ok', chatIcon('ok'), ['作業 0 件']);
+      this.toolGroup = this.block('tool-group st-ok', chatIcon('ok'), ['0 件']);
       body.append(this.toolGroup);
     }
     return this.toolGroup;
@@ -1496,13 +1496,21 @@ class ChatView {
     const items = [...group.querySelectorAll('.body > details.blk')];
     const n = items.length;
     const lbl = group.querySelector(':scope > summary .lbl');
-    if (lbl) lbl.textContent = `作業 ${n} 件`;
+    if (lbl) lbl.textContent = `${n} 件`;
     const running = items.filter(el => el.classList.contains('st-run'));
     const hasRun = running.length > 0;
     const hasNg = items.some(el => el.classList.contains('st-ng'));
     const state = hasRun ? 'run' : hasNg ? 'ng' : 'ok';
+    const statusKey = hasRun ? 'working' : hasNg ? 'error' : 'done';
+    const statusTitle = hasRun ? `作業中 (${n} 件)` : hasNg ? `エラー (${n} 件)` : `完了 (${n} 件)`;
     group.classList.remove('st-run', 'st-ok', 'st-ng');
     group.classList.add(`st-${state}`);
+    group.dataset.status = statusKey;
+    const summary = group.querySelector(':scope > summary');
+    if (summary) {
+      summary.title = statusTitle;
+      summary.setAttribute('aria-label', statusTitle);
+    }
     const st = group.querySelector(':scope > summary .st');
     if (st) st.replaceChildren(chatIcon(state));
     let liveBox = group.querySelector(':scope > .tool-live-8');

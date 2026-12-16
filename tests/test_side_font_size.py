@@ -69,7 +69,7 @@ deck.asks = [
 ];
 renderUsage({agents: [
   {name: 'Claude', label: 'Claude (main)', ok: true, windows: [{win: '5h', pct: 40, reset: Date.now() / 1000 + 3600}, {win: '7d', pct: 25, reset: Date.now() / 1000 + 86400}]},
-  {name: 'Codex', label: 'Codex (sub)', ok: true, windows: [{win: '5h', pct: 15, reset: Date.now() / 1000 + 5400}]},
+  {name: 'GPT', label: 'GPT (sub)', ok: true, windows: [{win: '5h', pct: 15, reset: Date.now() / 1000 + 5400}]},
   {name: 'Grok', label: 'Grok (extra)', ok: true, windows: [{win: '5h', pct: 60, reset: Date.now() / 1000 + 1800}]},
 ]});
 renderLoad({cpu: 12, memory: 45, diskFreeGb: 55});
