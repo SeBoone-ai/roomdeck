@@ -31,7 +31,7 @@ If you are an AI agent setting this up for a user:
 
 ### Configuration & Polling
 
-`roomdeck/server.py` (`usage()`) reads usage data on `/api/usage` and `/api/deck` (polled every 60 seconds by `roomdeck/static/deck.js`):
+`roomdeck/server.py` (`usage()`) serves usage data on `/api/usage` and embeds it in `/api/snapshot` (polled every 60 seconds by `roomdeck/static/deck.js`):
 
 1. **`usage_url`** (in `~/.config/roomdeck/config.json`): Must start with `http://127.0.0.1:` or `http://localhost:` (3-second timeout).
 2. **`usage_file`** (in `config.json`): Custom JSON file path. If both `usage_url` and `usage_file` are unset, RoomDeck reads `~/.local/state/roomdeck/agent-status.json` (or `$ROOMDECK_STATE/agent-status.json`).
