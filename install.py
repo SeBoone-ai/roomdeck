@@ -29,6 +29,8 @@ FILES = (
     "launch.ps1",
     "bin/deck-hook",
     "bin/roomdeck-ask",
+    "bin/roomdeck-room",
+    "bin/roomdeck-topics",
     "roomdeck/__init__.py",
     "roomdeck/ask_store.py",
     "roomdeck/chat.py",
@@ -57,6 +59,11 @@ FILES = (
     "skills/roomdeck-worker/SKILL.md",
 )
 SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
+PRIOR_SKILL_HASHES = {
+    "roomdeck-talk": {"1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd"},
+    "roomdeck-conductor": {"bee440557eef7898f5469af94505d970cedf5167bd36e778174dee5060c7beb1"},
+    "roomdeck-worker": {"2c7198b9686d7957ca61233185fb2ec8b3df13ea6c59c9502485ea6cea9b0486"},
+}
 
 
 def digest(folder):
@@ -176,8 +183,9 @@ def settings(port):
     return dict(values, ROOMDECK_LAUNCH_KEY=signature, ROOMDECK_BUILD_ID=uuid.uuid4().hex)
 
 
-def start(folder, values):
-    args = [arg for k, v in values.items() for arg in ("-e", f"{k}={v}")]
+def start(folder, values, *, no_first_room=False):
+    env_values = dict(values, ROOMDECK_NO_FIRST_ROOM="1") if no_first_room else values
+    args = [arg for k, v in env_values.items() for arg in ("-e", f"{k}={v}")]
     result = control("new-session", "-d", "-s", "web", "-c", str(folder), *args,
                      "--", sys.executable, "-I", "-B", str(folder / "install.py"), "--serve")
     if result.returncode:
@@ -209,7 +217,7 @@ def stop_candidate(build_id):
 
 
 def install_skills(home=None):
-    """Copy bundled RoomDeck skills without overwriting existing user files."""
+    """Copy bundled RoomDeck skills, refreshing only unmodified prior shipped versions."""
     if os.environ.get("ROOMDECK_SKIP_SKILLS") == "1":
         return []
     base = Path(home) if home is not None else Path.home()
@@ -221,15 +229,57 @@ def install_skills(home=None):
         for name in SKILLS:
             src = SOURCE / "skills" / name / "SKILL.md"
             dst = root / name / "SKILL.md"
-            if not src.is_file() or dst.exists():
+            if not src.is_file() or dst.is_symlink():
                 continue
+            src_bytes = src.read_bytes()
+            src_hash = hashlib.sha256(src_bytes).hexdigest()
+            if dst.exists():
+                dst_hash = hashlib.sha256(dst.read_bytes()).hexdigest()
+                if dst_hash == src_hash or dst_hash not in PRIOR_SKILL_HASHES.get(name, ()):
+                    continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
             installed.append(str(dst))
     return installed
 
 
-def install(stop):
+def ensure_conductor_rooms(folder, values, client=None):
+    """Open main and conductor rooms for opt-in Conductor Mode if not already running."""
+    env_keys = ("ROOMDECK_STATE", "ROOMDECK_TMUX_SOCKET", "ROOMDECK_CONFIG", "PATH")
+    saved = {k: os.environ.get(k) for k in env_keys}
+    inserted = str(folder) not in sys.path
+    if inserted:
+        sys.path.insert(0, str(folder))
+    try:
+        for k in env_keys:
+            os.environ[k] = values[k]
+        from roomdeck import room, topics
+        avail = room.available_clients()
+        if client:
+            if client not in avail:
+                raise ValueError(f"Client {client!r} is not available (found: {', '.join(avail)})")
+            chosen = client
+        else:
+            chosen = next((c for c in ("claude", "codex", "agy") if c in avail), "shell")
+        existing = {r["name"] for r in room.sessions()}
+        home_dir = str(Path.home())
+        if "main" not in existing:
+            room.open_room(chosen, home_dir, role="main")
+        if "conductor" not in existing:
+            room.open_room(chosen, home_dir, role="conductor")
+        topics.refresh_card()
+        return chosen
+    finally:
+        if inserted and str(folder) in sys.path:
+            sys.path.remove(str(folder))
+        for k, prev in saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
+def install(stop, *, conductor=False, client=None):
     old = running()
     if stop:
         if old:
@@ -251,6 +301,9 @@ def install(stop):
     install_skills()
     if (old and folder == old[0] and values["ROOMDECK_LAUNCH_KEY"] == old[1]["ROOMDECK_LAUNCH_KEY"]
             and ready(old[1])):
+        if conductor:
+            ensure_conductor_rooms(folder, old[1], client=client)
+            print("Conductor Mode rooms ready: main, conductor")
         print(f"RoomDeck already running: {origin(port)}/")
         return
 
@@ -258,7 +311,7 @@ def install(stop):
         stop_web()
     link = DATA / (".current-" + uuid.uuid4().hex)
     try:
-        start(folder, values)
+        start(folder, values, no_first_room=conductor)
         if CURRENT.resolve() != folder:
             link.symlink_to(folder)
             link.replace(CURRENT)
@@ -273,13 +326,21 @@ def install(stop):
         raise
     finally:
         link.unlink(missing_ok=True)
+    if conductor:
+        ensure_conductor_rooms(folder, values, client=client)
+        print("Conductor Mode rooms ready: main, conductor")
     print(f"RoomDeck ready: {origin(port)}/")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--conductor", action="store_true",
+                        help="open main and conductor rooms for Talk/Conductor/Worker mode")
+    parser.add_argument("--client", default="",
+                        help="AI client for --conductor rooms (default: auto-detect)")
     args = parser.parse_args()
+    conductor = args.conductor or os.environ.get("ROOMDECK_CONDUCTOR") == "1"
     if not shutil.which("tmux"):
         raise ValueError("RoomDeck requires tmux 3.2 or newer in this environment.")
     version = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=5)
@@ -290,7 +351,7 @@ def main():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (DATA / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        install(args.stop)
+        install(args.stop, conductor=conductor, client=args.client or None)
 
 
 if __name__ == "__main__":
@@ -299,7 +360,7 @@ if __name__ == "__main__":
             os.dup2(log.fileno(), 2)
         sys.path.insert(0, str(SOURCE))
         from roomdeck import server
-        server.main(first_room=True)
+        server.main(first_room=os.environ.get("ROOMDECK_NO_FIRST_ROOM") != "1")
     else:
         try:
             main()
