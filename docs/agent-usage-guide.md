@@ -16,14 +16,16 @@ If you are an AI agent setting this up for a user:
    - **HTTP mode**: A stdlib `http.server` bound strictly to `127.0.0.1:<port>` serves JSON, and `~/.config/roomdeck/config.json` sets `"usage_url": "http://127.0.0.1:<port>/usage"`.
 3. **Wire only the selected fetchers** from Section 3 using the JSON contract in Section 2 and the security blueprint in Section 4.
 
-| Provider | CLI / Auth Prerequisite | Transport | Status / Caveat | Default `win` Labels |
-|---|---|---|---|---|
-| **GPT (Codex CLI)** | `codex` CLI signed in (`codex login`) | `codex app-server` stdio JSON-RPC | Internal CLI RPC; may change across CLI updates | `5h`, `7d` |
-| **Claude Code** | `claude` CLI signed in (`~/.claude/.credentials.json`) | HTTPS OAuth usage API (or statusline JSON) | Unofficial OAuth endpoint; **429 backoff required** | `5h`, `7d` |
-| **Antigravity (`agy`)** | `agy` CLI signed in | HTTPS CloudCode quota API | Unofficial internal API; **requires `User-Agent: antigravity/cli/<ver>`** | `5h`, `7d`, `3p-7d`, `argon-7d` |
-| **Grok (xAI)** | `grok` CLI signed in | `grok usage --json` subprocess | CLI command; run in dedicated process group with timeout | `grok` or `7d` |
-| **Cursor** *(optional)* | Cursor signed in (local `state.vscdb`) | HTTPS DashboardService API | Unofficial internal endpoint; reads local SQLite token | `mo` / `7d`, `3p-7d` |
-| **Prepaid Credits** | API key (e.g. Vercel AI Gateway) | HTTPS `/v1/credits` | Official API; set `reset: 0` for balance display | `credit $<bal>` |
+| Provider | CLI / Auth Prerequisite | Official Docs | Transport | Status / Caveat | Default `win` Labels |
+|---|---|---|---|---|---|
+| **GPT (Codex CLI)** | `codex` CLI signed in (`codex login`) | [Codex CLI Docs](https://learn.chatgpt.com/docs/codex/cli) · [GitHub](https://github.com/openai/codex) | `codex app-server` stdio JSON-RPC | Internal CLI RPC; may change across CLI updates | `5h`, `7d` |
+| **Claude Code** | `claude` CLI signed in (`~/.claude/.credentials.json`) | [Quickstart](https://code.claude.com/docs/en/quickstart) · [Auth](https://code.claude.com/docs/en/authentication) | HTTPS OAuth usage API (or statusline JSON) | Unofficial OAuth endpoint; **429 backoff required** | `5h`, `7d` |
+| **Antigravity (`agy`)** | `agy` CLI signed in | [Get Started (CLI)](https://antigravity.google/docs/getting-started/?tab=cli) | HTTPS CloudCode quota API | Unofficial internal API; **requires `User-Agent: antigravity/cli/<ver>`** | `5h`, `7d`, `3p-7d`, `argon-7d` |
+| **Grok (xAI)** | `grok` CLI signed in | [Terminal UI Docs](https://docs.grok.com/build/overview) | `grok usage --json` subprocess | CLI command; run in dedicated process group with timeout | `grok` or `7d` |
+| **Cursor** *(optional)* | Cursor signed in (local `state.vscdb`) | [Cursor CLI](https://cursor.com/cli) | HTTPS DashboardService API | Unofficial internal endpoint; reads local SQLite token | `mo` / `7d`, `3p-7d` |
+| **Prepaid Credits** | API key (e.g. Vercel AI Gateway) | [AI Gateway Docs](https://vercel.com/docs/ai-gateway) | HTTPS `/v1/credits` | Official API; set `reset: 0` for balance display | `credit $<bal>` |
+
+For RoomDeck host prerequisites ([Python 3.10+](https://www.python.org/downloads/), [tmux 3.2+](https://github.com/tmux/tmux/wiki/Installing)) and supported CLI overview, see [README.md — Supported Agent CLIs & Official Docs](../README.md#supported-agent-clis--official-docs).
 
 ---
 
