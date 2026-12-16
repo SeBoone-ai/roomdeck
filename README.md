@@ -48,6 +48,21 @@ Each new task starts in a separate directory under the state directory’s `work
 
 RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px checks exercise the task list and terminal. Windows 11 PowerShell → WSL2 → Windows browser, native macOS Terminal → Safari, and provider sign-in, approvals and actual answers require separate manual verification.
 
+### Supported Agent CLIs & Official Docs
+
+Host prerequisites: [Python 3.10+](https://www.python.org/downloads/) and [tmux 3.2+](https://github.com/tmux/tmux/wiki/Installing) (see [AGENTS.md](AGENTS.md#resolve-missing-prerequisites) for OS package-manager commands). RoomDeck does not install or authenticate AI CLIs for you; use the official vendor docs below to install and sign in inside the same OS/WSL2 environment:
+
+| Agent CLI | Command | Official Install & Docs | Auth & RoomDeck Support |
+|---|---|---|---|
+| **Claude Code** (Anthropic) | `claude` | [Quickstart](https://code.claude.com/docs/en/quickstart) · [Auth](https://code.claude.com/docs/en/authentication) | Browser/OAuth sign-in; draft paste, hooks, and chat log parser |
+| **Codex CLI** (OpenAI) | `codex` | [Codex CLI Docs](https://learn.chatgpt.com/docs/codex/cli) · [GitHub](https://github.com/openai/codex) | `codex login` (ChatGPT plan or API key); draft paste, hooks, and chat log parser |
+| **Antigravity CLI** (Google) | `agy` | [Get Started (CLI)](https://antigravity.google/docs/getting-started/?tab=cli) | Google Account sign-in; chat log parser |
+| **Grok CLI** (xAI) | `grok` | [Terminal UI Docs](https://docs.grok.com/build/overview) | Account sign-in (`grok` / `grok login --device-auth` or `XAI_API_KEY`); interactive TUI |
+| **Cursor** *(optional)* | `cursor-agent` / `agent` | [Agents / CLI Docs](https://docs.grok.com/build/overview) | Optional custom client in `config.json`; supported in usage widget |
+| **Vercel AI Gateway** *(optional)* | — | [AI Gateway Docs](https://vercel.com/docs/ai-gateway) | Optional prepaid API credit tracking in usage widget |
+
+See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) to wire local usage/quota bars for any of the providers above.
+
 ### Optional settings
 
 With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`). Quota widgets can read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
