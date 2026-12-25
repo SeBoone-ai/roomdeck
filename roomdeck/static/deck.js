@@ -2,7 +2,7 @@
 
 const KEYMAP = { Escape: 'Escape', Backspace: 'BSpace', Delete: 'DC', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left',
   ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
-const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'シェル' };
+const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'Shell' };
 function roomDisplayName(name) {
   return name === 'main' ? 'Talk' : name;
 }
@@ -13,9 +13,9 @@ function roomDetail(name, label) {
 }
 
 const isPersonalWorkRoom = name => /^room-[1-9][0-9]?$/.test(name);
-const COMMAND_TEXT = { intercom: 'インカムで連絡が来てないかみて', progress: '進捗は？', compact: '/compact', wrapup: 'おつかれさま' };
+const COMMAND_TEXT = { progress: 'Status update?', compact: '/compact', wrapup: 'Wrap up this session' };
 const INTERCOM_READERS = new Set(['main']);
-const THREAD_STATUS_LABELS = { waiting: '返信待ち', acked: '着手済', handed: '引き渡し済', answered: '回答済', noted: '検知のみ', quarantined: '不正形式' };
+const THREAD_STATUS_LABELS = { waiting: 'Waiting', acked: 'In progress', handed: 'Handed off', answered: 'Answered', noted: 'Noted', quarantined: 'Invalid' };
 const threadStatusLabel = t => t?.status_label || THREAD_STATUS_LABELS[t?.status] || t?.status || '';
 const ICONS = {
   headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
@@ -39,6 +39,8 @@ const ICONS = {
   chevronDown: '<polyline points="6 9 12 15 18 9"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   power: '<path d="M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+  rooms: '<rect x="8" y="8" width="13" height="12" rx="1.5"/><path d="M16 4H4.5A1.5 1.5 0 0 0 3 5.5V15"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/>',
   splitUp: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 7l-2 2M12 7l2 2"/>',
   splitDown: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 17l-2-2M12 17l2-2"/>',
   splitLeft: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M7 12l2-2M7 12l2 2"/>',
@@ -49,7 +51,7 @@ const ICONS = {
 };
 function svgIcon(paths, cls = 'ui-svg') {
   const wrap = el('span', cls);
-  wrap.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  wrap.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   return wrap;
 }
 function iconButton(paths, title, ariaLabel = title, cls = 'icon-btn') {
@@ -57,16 +59,17 @@ function iconButton(paths, title, ariaLabel = title, cls = 'icon-btn') {
   b.type = 'button';
   b.title = title;
   b.setAttribute('aria-label', ariaLabel);
-  b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  b.innerHTML = `<svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   return b;
 }
 const RENAME = '__rename';
 const MENU_OPTION = '__menu';
 const SIDE_TABS = ['room', 'remind'];
 const ASK_DECISION_TOASTS = {
-  yes: '「はい」を送信しました',
-  no: '「いいえ」を送信しました',
-  approve_rec: '推奨案で進めます',
+  yes: 'Sent "Yes"',
+  no: 'Sent "No"',
+  approve_rec: 'Proceeding with recommended option',
+  seen: 'Marked as seen',
 };
 const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
 const STATE_BADGE_TEXT = { working: 'Working', input: 'Idle', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
@@ -1542,12 +1545,13 @@ function renderUsage(data) {
       const creditParts = credit ? w.win.slice(7).split(' ') : [];
       const creditName = creditParts.length > 1 ? creditParts[0] : 'credit';
       const resetLabel = credit ? creditParts[creditParts.length - 1] : resetDateTimeText(Number(w.reset) || 0);
-      row.append(el('span', 'l', credit ? creditName : WIN_LABELS[w.win] || w.win), el('span', 'v', `${Math.round(over ? rawPct : pct)}%`), track);
+      row.append(
+        el('span', 'l', credit ? creditName : WIN_LABELS[w.win] || w.win),
+        el('span', 'v', `${Math.round(over ? rawPct : pct)}%`),
+        track,
+        el('span', 'r', resetLabel || ''),
+      );
       box.appendChild(row);
-      if (resetLabel) {
-        const sub = el('div', 'reset-sub', resetLabel);
-        box.appendChild(sub);
-      }
       if (agentCount === 3) thirdLastRow = row;
     }
   }
@@ -2353,7 +2357,7 @@ const deck = {
     const btn = document.getElementById('side-back-room');
     if (btn) {
       btn.hidden = !this.returnRoom;
-      if (this.returnRoom) btn.title = `元のルーム (${roomDisplayName(this.returnRoom)}) に戻る`;
+      if (this.returnRoom) btn.title = `Back to ${roomDisplayName(this.returnRoom)}`;
     }
   },
 
@@ -2849,12 +2853,35 @@ const deck = {
     return badge;
   },
 
+  _foldedParentsKey: 'roomdeck:foldedParents',
+
+  isParentFolded(parentName) {
+    if (!this._foldedParents) {
+      this._foldedParents = {};
+      try {
+        const saved = JSON.parse(localStorage.getItem(this._foldedParentsKey) || '{}');
+        if (saved && typeof saved === 'object') this._foldedParents = saved;
+      } catch { /* ignore storage errors */ }
+    }
+    if (parentName in this._foldedParents) return Boolean(this._foldedParents[parentName]);
+    // Fold work rooms under conductor by default; keep manual single-room mode expanded by default.
+    return parentName === 'conductor';
+  },
+
+  toggleParentFold(parentName) {
+    const next = !this.isParentFolded(parentName);
+    this._foldedParents[parentName] = next;
+    try { localStorage.setItem(this._foldedParentsKey, JSON.stringify(this._foldedParents)); } catch { /* ignore */ }
+    this._lastRenderSig = '';
+    this.renderRooms();
+  },
+
   renderRoomView(shown, byName) {
     const view = document.getElementById('v-room');
     if (!view) return;
     const scrolled = view.scrollTop;
     view.textContent = '';
-    const askRooms = new Set(this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion').map(a => a.room || a.from));
+    const askRooms = new Set(this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion' && a.kind !== 'notice').map(a => a.room || a.from));
     const caseMasterRooms = new Set();
     const caseWaitingRooms = new Set();
     for (const sec of (this.cases && Array.isArray(this.cases.sections)) ? this.cases.sections : []) {
@@ -2867,75 +2894,84 @@ const deck = {
     const classifyRoomGroup = (name, state, noteText, pending = false) => {
       if (state === 'working') return 'working';
       if (state === 'approval' || pending || askRooms.has(name) || caseMasterRooms.has(name)) return 'master';
-      if (state === 'waiting' || caseWaitingRooms.has(name) || /返事待ち|返信待ち|待ち/.test(noteText || '')) return 'waiting';
+      if (state === 'waiting' || caseWaitingRooms.has(name)) return 'waiting';
       return 'next';
     };
     const ROOM_GROUPS = [
-      { id: 'master', title: 'マスター待ち', dot: 'd r' },
-      { id: 'working', title: '作業中', dot: 'd g' },
-      { id: 'waiting', title: 'ほかの返事待ち', dot: 'd y' },
-      { id: 'next', title: '次の仕事待ち', dot: 'd' },
+      { id: 'master', title: 'Needs reply', dot: 'd r' },
+      { id: 'working', title: 'Working', dot: 'd g' },
+      { id: 'waiting', title: 'Waiting', dot: 'd y' },
+      { id: 'next', title: 'Idle', dot: 'd' },
     ];
-    // The dot alone carries the state (master 2026-11-14: no headings, no state words); its word is a hover hint.
     const rowButton = (paths, cls, title, action) => {
       const button = iconButton(paths, title, title, `icon-btn ${cls}`);
       button.onclick = e => { e.stopPropagation(); return action(); };
       return button;
     };
-    const makeRoomRow = (name, label, dotCls, stateText, isShown, onClick, isPrivate = true, alertText = '', isWaiting = false) => {
-      const item = el('div', 'item' + (isPrivate ? ' room-row' : '') + (isShown ? ' shown' : ''));
+    const makeRoomRow = (name, label, dotCls, stateText, isShown, onClick, opts = {}) => {
+      const { isPrivate = true, alertText = '', isWaiting = false, isChild = false, isStopped = false } = opts;
+      const item = el('div', 'item'
+        + (isPrivate ? ' room-row' : '')
+        + (isShown ? ' shown' : '')
+        + (isChild ? ' child-room' : '')
+        + (isStopped ? ' is-stopped' : ''));
       const detail = roomDetail(name, label);
-      const labelText = [roomDisplayName(name), detail].filter(Boolean).join('　');
+      const labelText = [roomDisplayName(name), detail].filter(Boolean).join(' ');
       if (name === 'main') item.title = 'Talk';
       const dot = el('span', `${dotCls} status-icon`);
       const rowStatus = dotCls.includes(' r') ? 'approval'
         : dotCls.includes(' y') ? 'waiting'
-        : dotCls.includes(' g') ? (stateText === '作業中' ? 'working' : 'active')
-        : (stateText === '止まっています' ? 'ended' : 'idle');
+        : dotCls.includes(' g') ? (stateText === 'Working' ? 'working' : 'active')
+        : (stateText === 'Stopped' ? 'ended' : 'idle');
       setStatusIcon(dot, rowStatus, stateText);
       item.append(dot, el('span', isPrivate ? 'n head' : 'n', labelText));
-      if (isWaiting) item.append(el('span', 'pill-mini pill-wait', '回答待ち'));
+      if (isWaiting) item.append(el('span', 'pill-mini pill-wait', 'Reply'));
       if (alertText) item.append(el('span', 'alert', alertText));
       if (isShown) {
-        item.appendChild(rowButton(ICONS.close, 'row-hide', `${name} をビューから閉じる`, () => {
+        item.appendChild(rowButton(ICONS.close, 'row-hide', `Hide ${name} pane`, () => {
           const pane = this.panes.find(p => (isPrivate ? p.room : p.gk) === name);
           if (pane) this.removePane(pane);
         }));
       }
-      if (isPrivate ? isPersonalWorkRoom(name) : isGkWorkRoomName(name)) {
-        const button = rowButton(ICONS.power, 'row-close', `${name} をルームごと閉じる`, async () => {
+      if (isPrivate && isPersonalWorkRoom(name)) {
+        const button = rowButton(ICONS.power, 'row-close', `Close ${name}`, async () => {
           try {
-            if (isPrivate) await this.closePersonalRoom(name, byName[name].session_ref);
-            else {
-              const res = await this.closeGkRoom(name);
-              if (res && !res.ok) alert(res.error || 'ルームを閉じられませんでした');
-            }
+            await this.closePersonalRoom(name, byName[name].session_ref);
           } catch (err) { alert(err.message); }
         });
-        button.disabled = isPrivate && !byName[name]?.session_ref;
+        button.disabled = !byName[name]?.session_ref;
         item.appendChild(button);
       }
       item.onclick = onClick;
       return item;
     };
-    const appendGroupedRooms = (items, metaOf, buildRow) => {
+    const orderRooms = (items, metaOf) => {
       const grouped = { master: [], working: [], waiting: [], next: [] };
       for (const item of items) {
         const meta = metaOf(item);
         const hint = this.conductor ? '' : meta.note;
         const gid = classifyRoomGroup(meta.name, meta.state, hint, Boolean(meta.pending));
-        grouped[gid].push({ item, note: meta.note });
+        grouped[gid].push({ item, note: meta.note, grpId: gid });
       }
-      for (const grp of ROOM_GROUPS) {
-        for (const entry of grouped[grp.id]) view.appendChild(buildRow(entry, grp));
-      }
+      return ROOM_GROUPS.flatMap(grp => grouped[grp.id].map(entry => ({ entry, grp })));
     };
     const renderedDoneBadges = {};
     const localHdr = el('div', 'grp machine-hdr local-hdr');
     localHdr.id = 'local-machine-hdr';
     localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(this.load));
     view.appendChild(localHdr);
+
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
+    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
+    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
+    const orderedWork = orderRooms(
+      workRooms,
+      r => ({ name: r.name, state: r.state, pending: waitingSet.has(r.name), note: r.label || (!this.conductor && r.summary) || '' }),
+    );
+    const parentRole = this.conductor ? 'conductor' : 'main';
+    const isFolded = workRooms.length > 0 && this.isParentFolded(parentRole);
+    const attentionChildren = orderedWork.filter(({ entry, grp }) => grp.id === 'master' || entry.item.state === 'approval' || waitingSet.has(entry.item.name));
+
     for (const role of residents) {
       const fixed = byName[role];
       const isMain = role === 'main';
@@ -2943,12 +2979,37 @@ const deck = {
         fixed.name,
         fixed.label || (!this.conductor && fixed.summary) || '',
         isMain ? 'd g' : 'd',
-        role === 'conductor' ? '指揮' : isMain ? (this.conductor ? '会話' : '指揮') : '見張り',
+        role === 'conductor' ? 'Conductor' : isMain ? (this.conductor ? 'Talk' : 'Active') : 'Watch',
         shown.has(fixed.name),
         () => this.openRoom(fixed.name, this.menuTargetPane()),
-      ) : makeRoomRow(role, '起動', 'd', '止まっています', false, () => this.openFixed(role));
+      ) : makeRoomRow(role, 'Start', 'd', 'Stopped', false, () => this.openFixed(role), { isStopped: true });
+      if (role === parentRole && workRooms.length > 0) {
+        if (isFolded && attentionChildren.length > 0) {
+          const look = el('button', 'fold-look');
+          look.type = 'button';
+          look.title = `${attentionChildren.length} work room(s) need attention`;
+          look.setAttribute('aria-label', `${attentionChildren.length} work room(s) need attention`);
+          look.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.alert}</svg><span>${attentionChildren.length}</span>`;
+          look.onclick = e => {
+            e.stopPropagation();
+            this.openRoom(attentionChildren[0].entry.item.name, this.menuTargetPane());
+          };
+          row.insertBefore(look, row.querySelector('.row-hide'));
+        }
+        const toggle = el('button', 'fold-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', isFolded ? 'false' : 'true');
+        toggle.title = isFolded ? `Show ${workRooms.length} work room(s)` : `Fold ${workRooms.length} work room(s)`;
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.rooms}</svg><span>${workRooms.length}</span>`;
+        toggle.onclick = e => {
+          e.stopPropagation();
+          this.toggleParentFold(parentRole);
+        };
+        row.insertBefore(toggle, row.querySelector('.row-hide'));
+      }
       if (isMain) {
-        row.appendChild(rowButton(ICONS.plus, 'grp-add', '個人用の新しい作業ルームを開く', () => this.newRoom(null, true)));
+        row.appendChild(rowButton(ICONS.plus, 'grp-add', 'Open new work room', () => this.newRoom(null, true)));
       } else if (role === 'conductor') {
         const badge = this.makeDoneBadge('conductor');
         if (badge) {
@@ -2957,24 +3018,20 @@ const deck = {
         }
       }
       view.appendChild(row);
+      if (role === parentRole && !isFolded) {
+        for (const { entry: { item: r, note }, grp } of orderedWork) {
+          view.appendChild(makeRoomRow(
+            r.name,
+            note,
+            grp.dot,
+            grp.title,
+            shown.has(r.name),
+            () => this.openRoom(r.name, this.menuTargetPane()),
+            { isPrivate: true, isChild: this.conductor, isWaiting: grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name) },
+          ));
+        }
+      }
     }
-    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
-    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
-    appendGroupedRooms(
-      workRooms,
-      r => ({ name: r.name, state: r.state, pending: waitingSet.has(r.name), note: r.label || (!this.conductor && r.summary) || '' }),
-      ({ item: r, note }, grp) => makeRoomRow(
-        r.name,
-        note,
-        grp.dot,
-        grp.title,
-        shown.has(r.name),
-        () => this.openRoom(r.name, this.menuTargetPane()),
-        true,
-        '',
-        grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name),
-      ),
-    );
     view.scrollTop = scrolled;
     if (this.donePopover) {
       const nextAnchor = renderedDoneBadges[this.donePopover.side];
@@ -3100,8 +3157,8 @@ const deck = {
     if (!exited) {
       const target = cliLabel ? `${name} (${cliLabel})` : name;
       const msg = pane?.chat?.openTurn
-        ? `${target} は作業中です。引き継ぎなしで強制終了しますか？`
-        : `${target} を閉じますか？会話はここで終了します。`;
+        ? `${target} is currently working. Close it without a handover?`
+        : `Close ${target}? This ends the session.`;
       if (!confirm(msg)) return;
     }
     await post('api/close', { room: name, session_ref: sessionRef, id: this.roomId(name) });
@@ -3337,8 +3394,8 @@ const deck = {
         const on = store.get('sound', true);
         const bell = '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
         const slash = on ? '' : '<line x1="3" y1="3" x2="21" y2="21"/>';
-        soundBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${bell}${slash}</svg>`;
-        const label = on ? '通知音 ON' : '通知音 OFF';
+        soundBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${bell}${slash}</svg>`;
+        const label = on ? 'Attention sound ON' : 'Attention sound OFF';
         soundBtn.title = label;
         soundBtn.setAttribute('aria-label', label);
       };
@@ -3364,6 +3421,17 @@ const deck = {
       pick.value = currentTheme();
       for (const p of this.panes) if (p.gk) p.sendView();
     });
+    if (typeof document.addEventListener === 'function') {
+      const clearPress = () => {
+        for (const btn of document.querySelectorAll('.is-pressing')) btn.classList.remove('is-pressing');
+      };
+      document.addEventListener('pointerdown', ev => {
+        const btn = ev.target?.closest?.('.tab button, .answers .icon-btn, .answers .topic-action, .answers .outer-foot-btn, .side-back-room, .side-tasks-link, #v-room .icon-btn, #v-room .fold-toggle, #v-room .fold-look');
+        if (btn && !btn.disabled) btn.classList.add('is-pressing');
+      }, { passive: true });
+      document.addEventListener('pointerup', clearPress, { passive: true });
+      document.addEventListener('pointercancel', clearPress, { passive: true });
+    }
   },
 
   bindSideResizer() {
