@@ -225,9 +225,9 @@ class ChatView {
     this.file.hidden = true;
     this.input = document.createElement('textarea');
     this.input.rows = 1;
-    this.input.placeholder = 'メッセージを入力';
-    this.input.setAttribute('aria-label', 'Talk への入力');
-    this.sendBtn = chatButton('send', '送信', 'cb send');
+    this.input.placeholder = 'Type a message...';
+    this.input.setAttribute('aria-label', 'Message input');
+    this.sendBtn = chatButton('send', 'Send', 'cb send');
     this.sendBtn.type = 'submit';
     const bar = chatDiv('chat-composer-bar');
     const barLeft = chatDiv('chat-composer-left');
@@ -1483,7 +1483,7 @@ class ChatView {
 
   ensureToolGroup(body) {
     if (!this.toolGroup || this.toolGroup.parentElement !== body) {
-      this.toolGroup = this.block('tool-group st-ok', chatIcon('ok'), ['0 件']);
+      this.toolGroup = this.block('tool-group st-ok', chatIcon('ok'), ['0 steps']);
       body.append(this.toolGroup);
     }
     return this.toolGroup;
@@ -1513,13 +1513,14 @@ class ChatView {
     const items = [...group.querySelectorAll('.body > details.blk')];
     const n = items.length;
     const lbl = group.querySelector(':scope > summary .lbl');
-    if (lbl) lbl.textContent = `${n} 件`;
+    const stepText = `${n} ${n === 1 ? 'step' : 'steps'}`;
+    if (lbl) lbl.textContent = stepText;
     const running = items.filter(el => el.classList.contains('st-run'));
     const hasRun = running.length > 0;
     const hasNg = items.some(el => el.classList.contains('st-ng'));
     const state = hasRun ? 'run' : hasNg ? 'ng' : 'ok';
     const statusKey = hasRun ? 'working' : hasNg ? 'error' : 'done';
-    const statusTitle = hasRun ? `作業中 (${n} 件)` : hasNg ? `エラー (${n} 件)` : `完了 (${n} 件)`;
+    const statusTitle = hasRun ? `Working (${stepText})` : hasNg ? `Error (${stepText})` : `Done (${stepText})`;
     group.classList.remove('st-run', 'st-ok', 'st-ng');
     group.classList.add(`st-${state}`);
     group.dataset.status = statusKey;

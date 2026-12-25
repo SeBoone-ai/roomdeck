@@ -1583,15 +1583,15 @@ function buildLocalMetrics(d) {
   return values;
 }
 
-function buildLocalHeaderTitle(workingCount = 0) {
-  const wrap = el('span', 'machine-title-group');
-  wrap.appendChild(el('b', 'machine-name', 'Local'));
+function appendLocalHeader(hdr, workingCount = 0) {
+  hdr.textContent = '';
+  hdr.appendChild(el('b', 'machine-name', 'Local'));
   if (workingCount > 0) {
     const pill = el('span', 'working-count', `${workingCount} running`);
     pill.title = `${workingCount} work room(s) currently running`;
-    wrap.appendChild(pill);
+    hdr.appendChild(pill);
   }
-  return wrap;
+  hdr.appendChild(buildLocalMetrics(deck.load));
 }
 
 function renderMachine() {
@@ -1602,8 +1602,7 @@ function renderMachine() {
   const localHdr = document.getElementById('local-machine-hdr');
   if (localHdr) {
     const workingCount = typeof deck.workingWorkRooms === 'function' ? deck.workingWorkRooms().length : 0;
-    localHdr.textContent = '';
-    localHdr.append(buildLocalHeaderTitle(workingCount), buildLocalMetrics(deck.load));
+    appendLocalHeader(localHdr, workingCount);
   }
 }
 
@@ -2071,9 +2070,9 @@ const deck = {
     const mins = Number.isFinite(ts) ? Math.max(0, Math.floor((Date.now() - ts) / 60000)) : 0;
     if (mins >= 60) {
       const h = Math.floor(mins / 60), m = mins % 60;
-      return m ? `${h}時間${m}分` : `${h}時間`;
+      return m ? `${h}h ${m}m` : `${h}h`;
     }
-    return `${mins}分`;
+    return `${mins}m`;
   },
 
   askShortLabel(a) {
@@ -3104,7 +3103,7 @@ const deck = {
     const workingCount = this.workingWorkRooms().length;
     const localHdr = el('div', 'grp machine-hdr local-hdr');
     localHdr.id = 'local-machine-hdr';
-    localHdr.append(buildLocalHeaderTitle(workingCount), buildLocalMetrics(this.load));
+    appendLocalHeader(localHdr, workingCount);
     view.appendChild(localHdr);
 
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
