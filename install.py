@@ -34,6 +34,7 @@ FILES = (
     "roomdeck/__init__.py",
     "roomdeck/ask_store.py",
     "roomdeck/chat.py",
+    "roomdeck/conductor_notices.py",
     "roomdeck/hooks.py",
     "roomdeck/room.py",
     "roomdeck/server.py",

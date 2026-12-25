@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 import time
 import uuid
 
-from . import ask_store, room
+from . import ask_store, conductor_notices, room
 
 FIELDS = {"pass": ("WHY", "CTX", "OUT", "DONE"), "pend": ("TITLE", "CTX", "MILESTONE", "NEXT")}
 SECTIONS = ("Active", "Waiting", "Pending")
@@ -371,8 +371,13 @@ def record_report(source_room, kind, key, summary):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     atomic(reports_dir / f"{key}-{kind}.json", json.dumps(entry, ensure_ascii=False, indent=2))
-    line = f"[{source_room}->conductor] {kind} {key} {summary}".strip()
-    _deliver_line("conductor", line)
+    conductor_notices.enqueue_or_deliver(
+        source_room,
+        kind,
+        key,
+        summary,
+        deliver_fn=lambda line: _deliver_line("conductor", line),
+    )
     return entry
 
 
