@@ -18,7 +18,7 @@ from . import room
 
 DEFAULT_WINDOW_S = 180
 URGENT_KINDS = frozenset({"ASK", "ALERT", "PASS", "USER"})
-_URGENT_SUMMARY_RE = re.compile(r"(?:^|\s)(?:ruling=ASK:|ASK:|ALERT:|STALL\b|URGENT\b)", re.IGNORECASE)
+_URGENT_SUMMARY_RE = re.compile(r"(?:^|\s)(?:ruling=ASK(?::|\b)|ASK:|ALERT:|STALL\b|URGENT\b)", re.IGNORECASE)
 
 
 def queue_path() -> Path:

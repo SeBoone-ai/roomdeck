@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import ask_store, chat, hooks, room, topics
+from . import ask_store, chat, conductor_step, hooks, room, topics
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ROOMDECK_PORT", "7690"))
@@ -534,7 +534,7 @@ def _capture_agy_bang_output(session, cmd, call_id, at_iso, *, conv=None, timeou
             truncated = True
         else:
             status = "error"
-            out_text = "(出力取得タイムアウト)"
+            out_text = "(output capture timed out)"
     chat.push_synthetic_event(session, {
         "at": at_iso,
         "kind": "result",
@@ -626,7 +626,7 @@ def _question_option_count(action):
     return len(opts)
 
 
-CANCEL_QUESTION_TEXT = "（質問をキャンセルしました。回答なしでチャットを続けます。）"
+CANCEL_QUESTION_TEXT = "(Question cancelled. Continuing chat without an answer.)"
 
 
 def respond_to_action(session, body, *, target=None):
@@ -1390,12 +1390,29 @@ class DeckHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
 
 
+MAINTENANCE_INTERVAL_SECONDS = 15
+
+
+def conductor_maintenance_loop(stop_event):
+    """Background loop for opt-in conductor automation (no-op when all options are OFF)."""
+    while not stop_event.wait(MAINTENANCE_INTERVAL_SECONDS):
+        try:
+            conductor_step.maintenance_tick()
+        except Exception:  # noqa: BLE001
+            continue
+
+
 def main(first_room=False):
+    stop_event = threading.Event()
+    threading.Thread(target=conductor_maintenance_loop, args=(stop_event,), daemon=True).start()
     server = DeckHTTPServer((HOST, PORT), Handler)
-    with server:
-        if first_room and not room.sessions():
-            room.open_first_shell()
-        server.serve_forever()
+    try:
+        with server:
+            if first_room and not room.sessions():
+                room.open_first_shell()
+            server.serve_forever()
+    finally:
+        stop_event.set()
 
 
 if __name__ == "__main__":

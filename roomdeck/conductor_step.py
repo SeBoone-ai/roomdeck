@@ -5,7 +5,7 @@ AI room only wakes for genuine decisions:
 - Flush due bundled notices (conductor_notices)
 - Deliver queued PASS tickets once the conductor input is free
 - Settle completed work-room RPT done reports (release traffic + close on close=request)
-- Reap orphaned idle work rooms past the configured idle timeout
+- Reap orphaned idle conductor-managed work rooms past the configured idle timeout
 - Run idle parked-room handover & close (when enabled)
 
 OFF by default. Enable in ~/.config/roomdeck/config.json:
@@ -14,6 +14,7 @@ OFF by default. Enable in ~/.config/roomdeck/config.json:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 import logging
@@ -29,6 +30,7 @@ log = logging.getLogger("roomdeck.conductor_step")
 
 KILL_SWITCH_FILENAME = "conductor-step.disabled"
 DEFAULT_ORPHAN_IDLE_S = 30 * 60
+PASS_REDELIVERY_COOLDOWN_S = 5 * 60
 _WORK_ROOM_RE = re.compile(r"^room-[1-9][0-9]?$")
 _CLOSE_REQUEST_RE = re.compile(r"(?:^|\s)close=request(?:\s|$)")
 
@@ -78,6 +80,20 @@ def _now_iso(ts: float | None = None) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts if ts is not None else time.time()))
 
 
+def _parse_iso_epoch(raw: Any) -> float | None:
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
 def _load_cursor() -> dict[str, Any]:
     data = topics.read_json(cursor_path(), {})
     if not isinstance(data, dict):
@@ -89,7 +105,6 @@ def _load_cursor() -> dict[str, Any]:
 def _save_cursor(cursor: dict[str, Any]) -> None:
     path = cursor_path()
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Keep bounded history so cursor file stays compact.
     settled = cursor.get("settled_reports")
     if isinstance(settled, list) and len(settled) > 500:
         cursor["settled_reports"] = settled[-500:]
@@ -163,19 +178,18 @@ def _list_rooms_with_idle(now: float) -> list[dict[str, Any]]:
             log.warning("room_status failed for %s: %s", name, exc)
             item.setdefault("open_turn", False)
             item.setdefault("pending_action", None)
+        if idle_s == 0.0 and isinstance(item.get("created"), (int, float)) and item["created"] > 0:
+            idle_s = max(0.0, now - float(item["created"]))
         item["idle_s"] = idle_s
         out.append(item)
     return out
 
 
-def _safe_close_work_room(target: str, *, session_ref: str = "") -> None:
+def _safe_close_work_room(target: str, *, identity: str | None = None) -> None:
     if not is_work_room(target):
         raise ValueError(f"refusing to auto-close non-work room: {target}")
-    try:
-        room.mark_closed(target)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("mark_closed failed for %s: %s", target, exc)
-    room.close(target, session_ref=session_ref or None)
+    room.mark_closed(target)
+    room.close_room(target, identity=identity or None)
 
 
 def _run_idle_handover_hook(rooms_list: list[dict[str, Any]], *, now: float, dry_run: bool) -> dict[str, Any]:
@@ -184,6 +198,13 @@ def _run_idle_handover_hook(rooms_list: list[dict[str, Any]], *, now: float, dry
     except ImportError:
         return {"status": "unavailable"}
     return idle_handover.run_pass(rooms_list, now=now, dry_run=dry_run)
+
+
+def _is_conductor_managed_room(r_info: dict[str, Any], historical_routed_rooms: set[str]) -> bool:
+    """True only for work rooms owned by conductor or previously routed in topics/traffic."""
+    if str(r_info.get("parent") or "").strip() == room.CONDUCTOR:
+        return True
+    return r_info.get("name") in historical_routed_rooms
 
 
 def step(*, force: bool = False, dry_run: bool = False, now: float | None = None) -> dict[str, Any]:
@@ -227,7 +248,7 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                     now=ts,
                 )
 
-        # 2. Drain open PASS tickets in receipt state.
+        # 2. Drain open PASS tickets in receipt state (respecting recent `called` cooldown).
         if room_input_is_free(room.CONDUCTOR):
             for tpath in sorted(topics.folder().glob("t-*.json")):
                 ticket = topics.read_json(tpath)
@@ -235,18 +256,27 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                     continue
                 if ticket.get("action") != "pass" or ticket.get("state") != "receipt":
                     continue
+                called_ts = ticket.get("called")
+                if isinstance(called_ts, (int, float)) and (ts - float(called_ts)) < PASS_REDELIVERY_COOLDOWN_S:
+                    continue
                 tid = str(ticket.get("id") or tpath.stem)
-                msg_path = str(ticket.get("msg") or "")
-                line = f"[roomdeck->conductor] PASS {tid} read {msg_path}".strip()
+                msg_path = Path(str(ticket["msg"])) if ticket.get("msg") else (topics.folder() / f"{tid}.msg")
+                if not msg_path.is_file():
+                    continue
+                line = f"[roomdeck->conductor] PASS {tid} read {msg_path}"
                 if dry_run:
                     result["passes_delivered"].append(tid)
                 elif deliver_to_room(room.CONDUCTOR, line):
-                    ticket["state"] = "ready"
-                    ticket["delivered_at"] = _now_iso(ts)
+                    ticket["called"] = ts
                     topics.atomic(tpath, json.dumps(ticket, ensure_ascii=False, indent=2))
                     result["passes_delivered"].append(tid)
 
         # 3. Settle completed work-room RPT done reports with close=request.
+        # Only settle when traffic[key] is currently unreleased, assigned to src, and the report is
+        # at least as new as the live room's creation timestamp (prevents closing a recycled room).
+        traffic = topics.read_json(topics.folder() / "traffic", {})
+        if not isinstance(traffic, dict):
+            traffic = {}
         reports_dir = topics.folder() / "reports"
         if reports_dir.is_dir():
             for rpath in sorted(reports_dir.glob("*-RPT.json")):
@@ -260,35 +290,60 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                     continue
                 if not summary.startswith("done") or not _CLOSE_REQUEST_RE.search(summary):
                     continue
-                r_info = by_name.get(src)
-                if r_info and (r_info.get("open_turn") or r_info.get("pending_action")):
+                job = traffic.get(key)
+                if not isinstance(job, dict) or job.get("released") or job.get("room") != src:
                     continue
+                r_info = by_name.get(src)
+                if r_info:
+                    if r_info.get("open_turn") or r_info.get("pending_action"):
+                        continue
+                    rep_ts = _parse_iso_epoch(rep.get("ts"))
+                    room_created = r_info.get("created")
+                    if (
+                        rep_ts is not None
+                        and isinstance(room_created, (int, float))
+                        and room_created > 0
+                        and rep_ts < float(room_created)
+                    ):
+                        continue
                 if not dry_run:
                     try:
                         topics.release(src, key)
                     except Exception as exc:  # noqa: BLE001
                         log.warning("topics.release failed for %s/%s: %s", src, key, exc)
+                        continue
                     if r_info:
                         try:
-                            _safe_close_work_room(src, session_ref=str(r_info.get("session_ref") or ""))
+                            _safe_close_work_room(src, identity=str(r_info.get("id") or "") or None)
                         except Exception as exc:  # noqa: BLE001
                             log.warning("close failed for %s: %s", src, exc)
+                            continue
                         by_name.pop(src, None)
                     settled_set.add(key)
                     cursor["settled_reports"].append(key)
                 result["done_settled"].append(key)
 
-        # 4. Reap orphaned idle work rooms not bound to any active job.
+        # 4. Reap orphaned idle conductor-managed work rooms not bound to any active job.
+        # User-opened rooms (not parented to conductor and never routed via topics/traffic) are untouched.
         traffic = topics.read_json(topics.folder() / "traffic", {})
+        if not isinstance(traffic, dict):
+            traffic = {}
         active_rooms = {
             str(v.get("room") or "")
-            for v in (traffic.values() if isinstance(traffic, dict) else [])
+            for v in traffic.values()
             if isinstance(v, dict) and not v.get("released") and v.get("room")
+        }
+        historical_routed_rooms = {
+            str(v.get("room") or "")
+            for v in traffic.values()
+            if isinstance(v, dict) and v.get("room")
         }
         threshold = orphan_idle_seconds()
         for r_info in list(by_name.values()):
             name = r_info["name"]
             if not is_work_room(name) or name in active_rooms:
+                continue
+            if not _is_conductor_managed_room(r_info, historical_routed_rooms):
                 continue
             if r_info.get("open_turn") or r_info.get("pending_action"):
                 continue
@@ -298,7 +353,7 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                 continue
             if not dry_run:
                 try:
-                    _safe_close_work_room(name, session_ref=str(r_info.get("session_ref") or ""))
+                    _safe_close_work_room(name, identity=str(r_info.get("id") or "") or None)
                     by_name.pop(name, None)
                 except Exception as exc:  # noqa: BLE001
                     log.warning("orphan close failed for %s: %s", name, exc)
@@ -321,6 +376,38 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
         return result
 
 
+def maintenance_tick(*, now: float | None = None) -> dict[str, Any]:
+    """Single lightweight tick called by the server background thread.
+
+    Runs only whichever opt-in conductor features are actually enabled in config.json:
+    - If auto_step is enabled: runs full step() (which also flushes notices & runs idle_handover).
+    - Otherwise: flushes due batched notices if notice_window_seconds > 0, and runs
+      idle_handover.run_pass() if idle_handover_close is enabled standalone.
+    """
+    ts = time.time() if now is None else float(now)
+    if is_enabled():
+        return {"mode": "auto_step", "step": step(now=ts)}
+
+    actions: dict[str, Any] = {"mode": "partial"}
+    if conductor_notices.window_seconds() > 0 and conductor_notices.pending_notices():
+        if room_input_is_free(room.CONDUCTOR):
+            actions["notices"] = conductor_notices.flush_due(
+                lambda line: deliver_to_room(room.CONDUCTOR, line),
+                now=ts,
+            )
+        else:
+            actions["notices"] = {"status": "conductor_busy"}
+    try:
+        from . import idle_handover
+        if idle_handover.is_enabled():
+            actions["idle_handover"] = idle_handover.run_pass(_list_rooms_with_idle(ts), now=ts)
+    except ImportError:
+        pass
+    if len(actions) == 1:
+        return {"mode": "idle"}
+    return actions
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="roomdeck-conductor-step")
     parser.add_argument("--once", action="store_true", help="run a single maintenance pass (default)")
@@ -331,17 +418,30 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.status:
+        idle_enabled = False
+        try:
+            from . import idle_handover
+            idle_enabled = idle_handover.is_enabled()
+        except ImportError:
+            pass
         payload = {
             "enabled": is_enabled(),
             "notice_window_seconds": conductor_notices.window_seconds(),
             "orphan_idle_seconds": orphan_idle_seconds(),
+            "idle_handover_close": idle_enabled,
             "pending_notices": len(conductor_notices.pending_notices()),
             "kill_switch": kill_switch_path().exists(),
         }
         if args.json:
             print(json.dumps(payload, ensure_ascii=False))
         else:
-            print(f"auto_step={'on' if payload['enabled'] else 'off'} notice_window={payload['notice_window_seconds']}s orphan_idle={payload['orphan_idle_seconds']}s pending_notices={payload['pending_notices']}")
+            print(
+                f"auto_step={'on' if payload['enabled'] else 'off'} "
+                f"notice_window={payload['notice_window_seconds']}s "
+                f"orphan_idle={payload['orphan_idle_seconds']}s "
+                f"idle_handover={'on' if payload['idle_handover_close'] else 'off'} "
+                f"pending_notices={payload['pending_notices']}"
+            )
         return 0
 
     res = step(force=args.force, dry_run=args.dry_run)

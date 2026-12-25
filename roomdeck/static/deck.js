@@ -224,7 +224,7 @@ async function pump() {
       ok = true;
     } catch (err) {
       if (item.pane.viewGen === item.viewGen && item.pane.room === item.room) {
-        item.pane.fail(`送れませんでした: ${err.message}`);
+        item.pane.fail(`Failed to send: ${err.message}`);
       }
     }
     outbox.items.shift();
@@ -697,7 +697,7 @@ class Pane {
         if (!res.ok) throw new Error(data.error || res.status);
         paths.push(shellEscape(data.path));
       } catch (err) {
-        if (this.isCurrent(target)) this.fail(`${file.name} を渡せませんでした: ${err.message}`);
+        if (this.isCurrent(target)) this.fail(`Could not upload ${file.name}: ${err.message}`);
       }
     }
     return paths;
@@ -919,7 +919,7 @@ class Pane {
 
   async respondChatAction(actionId, choice, text = '') {
     const target = this.captureTarget();
-    if (!target.room || !target.sessionRef) return { ok: false, error: '対象のルームが特定できません' };
+    if (!target.room || !target.sessionRef) return { ok: false, error: 'Target room not found' };
     try {
       const payload = { room: target.room, session_ref: target.sessionRef, action_id: actionId, choice };
       if (text) payload.text = text;
@@ -934,12 +934,12 @@ class Pane {
           ok: false,
           status: r.status,
           stale: Boolean(data.stale),
-          error: data.error || `応答送信に失敗しました (${r.status})`,
+          error: data.error || `Failed to send response (${r.status})`,
         };
       }
       return { ok: true, ...data };
     } catch (err) {
-      return { ok: false, error: err?.message || '応答送信に失敗しました' };
+      return { ok: false, error: err?.message || 'Failed to send response' };
     }
   }
 
@@ -967,7 +967,7 @@ class Pane {
       while (this.isCurrent(target) && this.deck.conductor) {
         const result = await post('api/topic', request);
         if (!this.isCurrent(target)) break;
-        const labels = {draft:'Talk の伝言待ち', receipt:action === 'pend' ? 'Talk の保留登録待ち' : 'Conductor の受領待ち', guide:'会話は更新済み・カードを再表示', done:''};
+        const labels = {draft:'Waiting for Talk draft', receipt:action === 'pend' ? 'Waiting for Talk to record hold' : 'Waiting for Conductor receipt', guide:'Conversation updated — refresh card', done:''};
         this.fail(labels[result.state] || '');
         if (result.state === 'done') {
           sessionStorage.removeItem(storageKey);
@@ -1369,7 +1369,7 @@ class Pane {
     const target = this.captureTarget();
     if (!target.room) return;
     const current = this.deck.rooms.find(r => r.name === target.room)?.label || '';
-    const label = prompt(`${roomDisplayName(target.room)} の名前`, current);
+    const label = prompt(`Name for ${roomDisplayName(target.room)}`, current);
     if (label === null) return;
     try {
       await post('api/label', { room: target.room, session_ref: target.sessionRef, label });
@@ -1386,7 +1386,7 @@ class Pane {
       const res = await this.deck.closeGkRoom(session);
       if (!res) return;
       if (!res.ok) {
-        if (this.viewGen === viewGen && this.gk === session) this.fail(res.error || 'ルームを閉じられませんでした');
+        if (this.viewGen === viewGen && this.gk === session) this.fail(res.error || 'Could not close room');
         return;
       }
       if (this.viewGen === viewGen && this.gk === session) this.deck.removePane(this);
@@ -1431,7 +1431,7 @@ class Pane {
       ...d.rooms.filter(r => !r.room)].filter(Boolean);
     section('ROOMS');
     for (const r of order) item(`r:${r.name}`, r.state, roomDisplayName(r.name), roomDetail(r.name, r.label), () => { this.show(r.name); if (!this.showingChat()) this.focus(); });
-    const make = iconButton(ICONS.plus, '新しいルーム', '新しいルーム', 'pick add');
+    const make = iconButton(ICONS.plus, 'New room', 'New room', 'pick add');
     make.onclick = () => { d.setActive(this); d.newRoom(); };
     this.chooser.appendChild(make);
   }
@@ -1480,13 +1480,13 @@ function paceHue(p, e) {
 function usageStatusText(agent) {
   const d = String(agent.detail || '').toLowerCase();
   if (d === 'http-401' || d === 'http-403' || d === 'no-token' || d === 'auth-error' || d === 'token-expired') {
-    return '再認証要';
+    return 'Re-auth needed';
   }
   if (d === 'http-429' || d === 'backoff-active' || d === 'cli-throttle') {
-    return '一時制限中';
+    return 'Rate-limited';
   }
-  if (agent.stale) return '古い情報';
-  return agent.ok ? (agent.detail || '') : '取得失敗';
+  if (agent.stale) return 'Stale';
+  return agent.ok ? (agent.detail || '') : 'Fetch failed';
 }
 
 function renderUsage(data) {
@@ -1892,12 +1892,12 @@ const deck = {
     source.addEventListener('failure', e => {
       const f = JSON.parse(e.data);
       const p = paneOf(f.room);
-      if (p) p.fail(`画面を取得できません: ${f.error}`);
+      if (p) p.fail(`Cannot capture screen: ${f.error}`);
     });
     source.onerror = () => {
       // The browser's own retry would reuse the claim and take the room back from a live window.
       if (claim) { this.disconnect(); setTimeout(() => this.resubscribe(), 1000); return; }
-      for (const p of this.panes) if (p.room && !p.showingChat()) p.fail('画面を取得できません: 接続が切れました');
+      for (const p of this.panes) if (p.room && !p.showingChat()) p.fail('Cannot capture screen: disconnected');
     };
     this.source = source;
   },
@@ -2111,7 +2111,7 @@ const deck = {
       this.updateBadges();
       this.showAskToast(ASK_DECISION_TOASTS[decision], false);
     } catch (err) {
-      this.askError = (err && err.message) || '回答の送信に失敗しました';
+      this.askError = (err && err.message) || 'Failed to send reply';
     } finally {
       this.inFlightAsks.delete(a.id);
       this.renderRemindView();
@@ -2126,7 +2126,7 @@ const deck = {
     const rerender = () => { this.renderRemindView(); };
     const preTarget = a.room || a.from || 'main';
     if (false) {
-      this.askError = `${roomDisplayName(preTarget)} は現在開いていません (room is not open)`;
+      this.askError = `${roomDisplayName(preTarget)} is not open`;
       rerender();
       return;
     }
@@ -2142,7 +2142,7 @@ const deck = {
     try {
       res = await post('api/asks/open', payload);
     } catch (err) {
-      this.askError = (err && err.message) || '質問の送信先を開けませんでした';
+      this.askError = (err && err.message) || 'Could not open target room';
       return;
     } finally {
       this.inFlightAsks.delete(a.id);
@@ -2152,7 +2152,7 @@ const deck = {
     if ((res && res.gk) || isGkRoomName(target)) {
       const g = null;
       if (!g) {
-        this.askError = `${roomDisplayName(target)} は現在開いていません (room is not open)`;
+        this.askError = `${roomDisplayName(target)} is not open`;
         rerender();
         return;
       }
@@ -2173,9 +2173,9 @@ const deck = {
     try {
       res = await post('api/asks/talk', { id: a.id });
       a.talk_opened_at = a.talk_opened_at || new Date().toISOString();
-      this.showAskToast(res && res.delivered ? 'Talk に引き継ぎました' : 'Talk が入力中のため、空いたら確認してください', true);
+      this.showAskToast(res && res.delivered ? 'Handed off to Talk' : 'Talk is busy; check once idle', true);
     } catch (err) {
-      this.askError = (err && err.message) || 'Talk への引き継ぎに失敗しました';
+      this.askError = (err && err.message) || 'Failed to hand off to Talk';
       return;
     } finally {
       this.inFlightAsks.delete(a.id);
@@ -2260,20 +2260,23 @@ const deck = {
     });
   },
 
-  hasLiveAskBacking(ask) {
-    if (!ask || ask.kind === 'proposal' || ask.kind === 'completion' || ask.kind === 'notice') return false;
-    const owner = ask.room || ask.from;
-    if (owner && isPersonalWorkRoom(owner)) {
-      const r = (this.rooms || []).find(item => item && item.name === owner);
-      return Boolean(r && r.state !== 'ended');
+  isOpenAsk(ask) {
+    if (!ask || ask.kind === 'proposal' || ask.kind === 'completion' || ask.kind === 'notice' || ask.next_action === 'none') {
+      return false;
     }
     return true;
+  },
+
+  hasLiveAskBacking(ask) {
+    // Keep every open ask visible in Remind even if its work room closed or exited;
+    // server.py routes the answer to conductor when the originating room is gone.
+    return this.isOpenAsk(ask);
   },
 
   liveAskRooms() {
     return new Set(
       (this.asks || [])
-        .filter(a => this.hasLiveAskBacking(a))
+        .filter(a => this.isOpenAsk(a))
         .map(a => a.room || a.from)
         .filter(Boolean),
     );
@@ -2442,7 +2445,7 @@ const deck = {
   collectProjects() {
     const map = new Map();
     const ensure = name => {
-      const key = (name || '').trim() || 'その他';
+      const key = (name || '').trim() || 'Other';
       if (!map.has(key)) map.set(key, { name: key, rooms: [], gk: [], cases: [] });
       return map.get(key);
     };
@@ -2459,7 +2462,7 @@ const deck = {
     for (const r of this.rooms || []) {
       if (!r.room || r.name === 'watch' || r.name === 'main' || r.name === 'conductor') continue;
       const cwdName = r.cwd ? r.cwd.split('/').filter(Boolean).pop() : '';
-      const entry = ensure(r.project || cwdName || 'ローカル作業');
+      const entry = ensure(r.project || cwdName || 'Local work');
       if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
     }
     for (const g of this.gk || []) {
@@ -2747,8 +2750,8 @@ const deck = {
       const r = item.room;
       const act = item.action;
       const q = (act.questions || [])[0] || {};
-      metaEl.append(el('span', 'pill-mini pill-proj', 'ローカル'), el('span', '', roomDisplayName(r.name)));
-      titleEl.textContent = q.question || '質問に回答してください';
+      metaEl.append(el('span', 'pill-mini pill-proj', 'Local'), el('span', '', roomDisplayName(r.name)));
+      titleEl.textContent = q.question || 'Please answer the question';
       ctxSec.hidden = true;
       const mdContext = (act.context || act.detail || act.summary || '').trim();
       detSec.hidden = !mdContext;
@@ -2771,7 +2774,7 @@ const deck = {
           this.refresh();
         } catch (err) {
           for (const c of controls) c.disabled = false;
-          const errEl = el('div', 'q-dlg-error muted', err?.message || '応答送信に失敗しました');
+          const errEl = el('div', 'q-dlg-error muted', err?.message || 'Failed to send response');
           choicesEl.appendChild(errEl);
         }
       };
@@ -2785,7 +2788,7 @@ const deck = {
         if (isRec) left.append(svgIcon(ICONS.star, 'q-rec-star'));
         left.append(el('span', '', `${idx + 1}. ${label}${opt.description ? ` — ${opt.description}` : ''}`));
         btn.append(left);
-        if (isRec) btn.append(el('span', 'pill-mini pill-next', '推奨'));
+        if (isRec) btn.append(el('span', 'pill-mini pill-next', 'Recommended'));
         btn.onclick = () => submitRoomReply({ room: r.name, session_ref: r.session_ref, action_id: act.id, choice: String(idx + 1) });
         choicesEl.appendChild(btn);
       });
@@ -2815,12 +2818,12 @@ const deck = {
       const yesBtn = el('button', 'q-choice-btn rec');
       yesBtn.type = 'button';
       const yesLeft = el('span', 'q-choice-main');
-      yesLeft.append(svgIcon(ICONS.star, 'q-rec-star'), el('span', '', `はい${a.if_yes ? ` — ${a.if_yes}` : ''}`));
-      yesBtn.append(yesLeft, el('span', 'pill-mini pill-next', '推奨'));
+      yesLeft.append(svgIcon(ICONS.star, 'q-rec-star'), el('span', '', `Yes${a.if_yes ? ` — ${a.if_yes}` : ''}`));
+      yesBtn.append(yesLeft, el('span', 'pill-mini pill-next', 'Recommended'));
       yesBtn.onclick = () => { close(); this.decideAsk(a, 'yes'); };
       const noBtn = el('button', 'q-choice-btn');
       noBtn.type = 'button';
-      noBtn.append(el('span', '', `いいえ${a.if_no ? ` — ${a.if_no}` : ''}`));
+      noBtn.append(el('span', '', `No${a.if_no ? ` — ${a.if_no}` : ''}`));
       noBtn.onclick = () => { close(); this.decideAsk(a, 'no'); };
       choicesEl.append(yesBtn, noBtn);
       freeSend.onclick = () => {
@@ -2867,7 +2870,7 @@ const deck = {
     pop.id = 'done-popover';
     pop.hidden = true;
     pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', '完了タスク');
+    pop.setAttribute('aria-label', 'Completed tasks');
     pop.onclick = e => e.stopPropagation();
     pop.onmouseenter = () => {
       if (this._doneHoverTimer) { clearTimeout(this._doneHoverTimer); this._doneHoverTimer = null; }
@@ -2931,9 +2934,9 @@ const deck = {
     const pop = this.ensureDonePopover();
     pop.textContent = '';
     const head = el('div', 'done-pop-head');
-    head.appendChild(el('span', 'done-pop-title-hdr', `完了 (${items.length})`));
+    head.appendChild(el('span', 'done-pop-title-hdr', `Completed (${items.length})`));
     const shownItems = items.map(x => ({ ...x }));
-    const ackBtn = iconButton(ICONS.check, '確認済みにする', '確認済みにする', 'icon-btn done-pop-ack');
+    const ackBtn = iconButton(ICONS.check, 'Mark as read', 'Mark as read', 'icon-btn done-pop-ack');
     ackBtn.onclick = e => { e.stopPropagation(); return this.ackCompleted(side, shownItems); };
     head.appendChild(ackBtn);
     pop.appendChild(head);
@@ -2974,8 +2977,8 @@ const deck = {
     const badge = el('button', 'done-badge', label);
     badge.type = 'button';
     badge.dataset.doneSide = side;
-    badge.title = `完了タスク ${items.length} 件`;
-    badge.setAttribute('aria-label', `完了タスク ${items.length} 件`);
+    badge.title = `${items.length} completed task(s)`;
+    badge.setAttribute('aria-label', `${items.length} completed task(s)`);
     badge.onclick = e => {
       e.stopPropagation();
       e.preventDefault();
@@ -3256,7 +3259,7 @@ const deck = {
       let badgeText = STATE_BADGE_TEXT[state] || '';
       let badgeCls = STATE_BADGE_CLASS[state] || '';
       if (activeAction) {
-        badgeText = activeAction.kind === 'question' ? '質問待ち' : '承認待ち';
+        badgeText = activeAction.kind === 'question' ? 'Question pending' : 'Approval needed';
         badgeCls = 'is-approval';
       }
       if (dotState && !p.isMenuPane) {
@@ -3289,9 +3292,8 @@ const deck = {
 
 
   formatDateJp(due) {
-    if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return '未設定';
-    const [y, m, d] = due.split('-').map(Number);
-    return `${y}年${m}月${d}日`;
+    if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return 'Unset';
+    return due;
   },
 
 
@@ -3402,11 +3404,11 @@ const deck = {
       if (!permSel || !permLabel) return;
       const c = clientSel.value || '';
       const opts = c.startsWith('claude')
-        ? [['', '既定 (default)'], ['acceptEdits', '編集を自動許可 (acceptEdits)'], ['plan', 'プランのみ (plan)'], ['auto', '自動 (auto)'], ['bypassPermissions', '全許可 (bypassPermissions)'], ['dontAsk', '確認しない (dontAsk)']]
+        ? [['', 'Default'], ['acceptEdits', 'Auto-approve edits (acceptEdits)'], ['plan', 'Plan only (plan)'], ['auto', 'Auto (auto)'], ['bypassPermissions', 'Allow all (bypassPermissions)'], ['dontAsk', 'Do not ask (dontAsk)']]
         : c.startsWith('codex')
-          ? [['', '既定 (default)'], ['workspace-write', 'ワークスペース書込 (workspace-write)'], ['read-only', '読み取り専用 (read-only)'], ['danger-full-access', 'フルアクセス (danger-full-access)']]
+          ? [['', 'Default'], ['workspace-write', 'Workspace write (workspace-write)'], ['read-only', 'Read-only (read-only)'], ['danger-full-access', 'Full access (danger-full-access)']]
           : c.startsWith('agy')
-            ? [['', '既定 (default)'], ['auto', '自動 (auto)'], ['accept-edits', '編集を自動許可 (accept-edits)'], ['plan', 'プランのみ (plan)']]
+            ? [['', 'Default'], ['auto', 'Auto (auto)'], ['accept-edits', 'Auto-approve edits (accept-edits)'], ['plan', 'Plan only (plan)']]
             : [];
       permLabel.hidden = Boolean(role) || !opts.length;
       permSel.textContent = '';
@@ -3423,7 +3425,7 @@ const deck = {
     const recent = store.get('recentDirs', []);
     dirSel.textContent = '';
     for (const d of [this.home, ...recent.filter(d => d !== this.home)]) { const o = el('option', '', d); o.value = d; dirSel.appendChild(o); }
-    const other = el('option', '', 'ほかの場所を選ぶ…');
+    const other = el('option', '', 'Choose another folder…');
     other.value = '';
     dirSel.appendChild(other);
     dirSel.value = this.home;
@@ -3483,7 +3485,7 @@ const deck = {
     dirSel.value = data.path;
     const list = document.getElementById('dir-list');
     list.textContent = '';
-    if (data.parent) { const up = el('button', '', '← 上へ'); up.type = 'button'; up.onclick = () => this.browseDirs(data.parent); list.appendChild(up); }
+    if (data.parent) { const up = el('button', '', '← Up'); up.type = 'button'; up.onclick = () => this.browseDirs(data.parent); list.appendChild(up); }
     for (const name of data.dirs) {
       const b = el('button', '', `${name}/`);
       b.type = 'button';
@@ -3557,7 +3559,7 @@ const deck = {
       if (modeAllToggle) modeAllToggle.classList.toggle('is-term', !anyChat);
       if (!chatAllBtn) return;
       chatAllBtn.hidden = true;
-      const label = anyChat ? '全ルームを文字画面に切り替え' : '全ルームをチャット画面に切り替え';
+      const label = anyChat ? 'Switch all rooms to terminal view' : 'Switch all rooms to chat view';
       chatAllBtn.title = label;
       chatAllBtn.setAttribute('aria-label', label);
     };

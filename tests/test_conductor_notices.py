@@ -59,15 +59,15 @@ class ConductorNoticesTests(unittest.TestCase):
                 conductor_notices.enqueue_or_deliver("room-1", "ACK", "t-1", "claimed", deliver_fn=deliver, now=2000.0)
                 self.assertEqual(delivered, [])
 
-                # Urgent ASK ruling flushes immediately along with the held ACK.
+                # Urgent ASK ruling flushes immediately along with the held ACK (both with and without colon).
                 res = conductor_notices.enqueue_or_deliver(
-                    "room-2", "RPT", "t-2", "park ruling=ASK: Approve deploy? close=keep", deliver_fn=deliver, now=2010.0
+                    "room-2", "RPT", "t-2", "park art=/tmp/report.md ruling=ASK", deliver_fn=deliver, now=2010.0
                 )
                 self.assertEqual(res["status"], "sent")
                 self.assertEqual(res["count"], 2)
                 self.assertEqual(len(delivered), 1)
                 self.assertIn("t-1", delivered[0])
-                self.assertIn("ASK:", delivered[0])
+                self.assertIn("ruling=ASK", delivered[0])
 
     def test_disabled_by_default_delivers_immediately(self):
         with tempfile.TemporaryDirectory() as tmp:

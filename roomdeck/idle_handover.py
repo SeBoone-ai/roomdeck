@@ -5,9 +5,10 @@ When enabled in ~/.config/roomdeck/config.json:
 
 A work room (room-N) that has parked its job (RPT <task_id> park ... close=keep) and
 remains quiet past idle_minutes is asked to write a short resume handover file. Once
-that file exists (or after answer_minutes with an automatic fallback note), the job is
-marked state="hold" with its handover_path and the tmux room is closed cleanly so memory
-is freed without losing the job or its files.
+that file exists (or after answer_minutes with an automatic fallback note), the tmux
+room is closed cleanly first, then the job is marked state="hold" with its handover_path
+(visible in status.md and `roomdeck-topics overview`, and resumable in a fresh room via
+`roomdeck-topics route`), and `conductor` is notified.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import conductor_step, room, topics
+from . import conductor_notices, conductor_step, room, topics
 
 log = logging.getLogger("roomdeck.idle_handover")
 
@@ -131,18 +132,6 @@ def _write_fallback_handover(task_id: str, room_name: str, report: dict[str, Any
     return hpath
 
 
-def _mark_job_held(task_id: str, hpath: Path, ts: float) -> None:
-    traffic_path = topics.folder() / "traffic"
-    jobs = topics.read_json(traffic_path, {})
-    if not isinstance(jobs, dict) or task_id not in jobs or not isinstance(jobs[task_id], dict):
-        return
-    jobs[task_id]["state"] = "hold"
-    jobs[task_id]["released"] = True
-    jobs[task_id]["handover_path"] = str(hpath)
-    jobs[task_id]["held_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
-    topics.atomic(traffic_path, json.dumps(jobs, ensure_ascii=False, indent=2))
-
-
 def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_run: bool = False) -> dict[str, Any]:
     """Request handovers for quiet parked work rooms and close them once handed over."""
     if not is_enabled():
@@ -182,11 +171,12 @@ def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_
 
         hpath = handover_path(task_id)
         rec = pending.get(task_id)
-        sess_ref = str(r_info.get("session_ref") or "")
+        room_id = str(r_info.get("id") or "")
+        idle_s = float(r_info.get("idle_s") or 0.0)
 
-        # Phase 1: not yet requested; request handover once quiet >= idle_limit.
-        if not isinstance(rec, dict) or rec.get("session_ref") != sess_ref:
-            if float(r_info.get("idle_s") or 0.0) < float(idle_limit):
+        # Phase 1: not yet requested (or room identity changed); request handover once quiet >= idle_limit.
+        if not isinstance(rec, dict) or rec.get("room_id") != room_id:
+            if idle_s < float(idle_limit):
                 continue
             prompt = (
                 f"HANDOVER {task_id}: write a short resume note to {hpath} "
@@ -198,7 +188,7 @@ def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_
             if conductor_step.deliver_to_room(room_name, prompt):
                 pending[task_id] = {
                     "room": room_name,
-                    "session_ref": sess_ref,
+                    "room_id": room_id,
                     "requested_at": ts,
                     "handover_path": str(hpath),
                 }
@@ -206,10 +196,10 @@ def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_
                 result["requested"].append(task_id)
             continue
 
-        # Phase 2: already requested; close once handover file exists or answer_limit elapsed.
+        # Phase 2: already requested; close once handover file exists or answer_limit elapsed (while quiet).
         has_file = hpath.is_file() and hpath.stat().st_size > 0
         req_at = float(rec.get("requested_at") or ts)
-        timed_out = (ts - req_at) >= float(answer_limit)
+        timed_out = (ts - req_at) >= float(answer_limit) and idle_s >= float(answer_limit)
         if not has_file and not timed_out:
             continue
 
@@ -221,12 +211,22 @@ def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_
             _write_fallback_handover(task_id, room_name, park_rep, ts)
             result["fallback_written"].append(task_id)
 
-        _mark_job_held(task_id, hpath, ts)
+        # Close the tmux room FIRST; only mark the job held if the close succeeds.
         try:
-            conductor_step._safe_close_work_room(room_name, session_ref=sess_ref)
+            conductor_step._safe_close_work_room(room_name, identity=room_id or None)
         except Exception as exc:  # noqa: BLE001
             log.warning("idle_handover close failed for %s: %s", room_name, exc)
             continue
+
+        topics.hold_job(task_id, hpath, ts=ts)
+        conductor_notices.enqueue_or_deliver(
+            room_name,
+            "INFO",
+            task_id,
+            f"slept after idle handover; handover={hpath}",
+            deliver_fn=lambda line: conductor_step.deliver_to_room(room.CONDUCTOR, line),
+            now=ts,
+        )
         pending.pop(task_id, None)
         changed = True
         result["closed"].append(room_name)

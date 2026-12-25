@@ -194,6 +194,18 @@ deck.renderRemindView();
 assert.equal(nodes['remind-badge'].textContent, '1');
 assert.equal(nodes['remind-badge'].classList.contains('has-items'), false);
 assert.equal(nodes['remind-badge'].classList.contains('notice-only'), true);
+
+// Unanswered ask from a closed/missing worker room (room-1 not in deck.rooms) stays visible in Remind and badge!
+deck.rooms = [];
+deck.asks = [
+  {{ id: 'ask-closed-worker', kind: 'ask', text: 'Continue after restart?', case: 'worker-1', from: 'room-1', room: 'room-1', asked_at: '2026-12-25T05:15:00Z' }},
+];
+const closedSnap = deck.remindSnapshot();
+assert.equal(closedSnap.asks.length, 1, 'ask from closed room-1 must remain visible');
+assert.equal(closedSnap.total, 1);
+deck.renderRemindView();
+assert.equal(nodes['remind-badge'].textContent, '1');
+assert.equal(nodes['remind-badge'].classList.contains('has-items'), true);
 """)
 
 

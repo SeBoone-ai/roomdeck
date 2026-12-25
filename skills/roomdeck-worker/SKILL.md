@@ -54,7 +54,7 @@ Every `done` report requires either `--proposal-json <file>` or `--no-proposal-r
   Then report:
   ```bash
   roomdeck-topics report <room-N> RPT <task-key> \
-    "done art=<path-or-url>" --proposal-json /tmp/proposal-<task-key>.json
+    "done art=<path-or-url> close=request" --proposal-json /tmp/proposal-<task-key>.json
   ```
 
 - **Finished work with no decision left (informational notice):**
@@ -70,7 +70,7 @@ Every `done` report requires either `--proposal-json <file>` or `--no-proposal-r
 - **Pure housekeeping with no follow-up:**
   ```bash
   roomdeck-topics report <room-N> RPT <task-key> \
-    "done art=<path>" --no-proposal-reason "<short reason>"
+    "done art=<path> close=request" --no-proposal-reason "<short reason>"
   ```
 
 - If `conductor` opens a review room and asks you to wait for `RELEASE`, park with `ruling=review-needed` and wait for `RELEASE <task-key>` before final wrap-up.
