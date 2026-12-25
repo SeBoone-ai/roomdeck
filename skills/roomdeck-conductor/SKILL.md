@@ -86,3 +86,7 @@ When the worker finishes (`RPT <task-key> done ...`) and no further follow-up is
    ```bash
    roomdeck-topics card --auto
    ```
+
+### 7. Optional script automation (`roomdeck-conductor-step`)
+
+If the user has opted into conductor automation in `~/.config/roomdeck/config.json` (`conductor.auto_step`, `conductor.notice_window_seconds`, `conductor.idle_handover_close`), `roomdeck-conductor-step` can flush bundled notices, deliver queued `PASS` tickets, settle `done ... close=request` work rooms, and sleep idle parked rooms via `HANDOVER`. Inspect status anytime with `roomdeck-conductor-step --status`.

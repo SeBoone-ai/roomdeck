@@ -16,5 +16,15 @@
   "commands": [
     {"id": "compact", "label": "Compact", "text": "/compact"},
     {"id": "clear", "label": "Clear", "text": "/clear"}
-  ]
+  ],
+  "conductor": {
+    "auto_step": false,
+    "notice_window_seconds": 0,
+    "orphan_idle_seconds": 1800,
+    "idle_handover_close": {
+      "enabled": false,
+      "idle_minutes": 30,
+      "answer_minutes": 15
+    }
+  }
 }

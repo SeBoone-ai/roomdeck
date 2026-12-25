@@ -52,9 +52,10 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 | `roomdeck/room.py`, `bin/roomdeck-room` | `tmux` session lifecycle (`open`, `ls`, `attach`, `classify`, `send`, `close`, `mark-closed`), hook/log-driven state classification, permission mode flags, config loading |
 | `roomdeck/hooks.py`, `bin/deck-hook` | Startup hook injection (`claude --settings`, `codex -c hooks.*`) and per-room `PermissionRequest`/`Stop` state |
 | `roomdeck/chat.py`, `roomdeck/chatlog/` | Log-driven chat parser (`agy`, `claude`, `codex`), sanitized local Markdown/HTML viewer, image serving |
-| `roomdeck/topics.py`, `roomdeck/ask_store.py`, `bin/roomdeck-topics`, `bin/roomdeck-ask` | Generic `main` → `conductor` → `room-N` routing (`PASS`/`PEND`/`ACK`/`RPT`/`RELEASE`), `overview`, `status.md`, and Remind queue (`asks.json`) |
-| `roomdeck/server.py` | Stdlib `ThreadingHTTPServer`, chat & terminal SSE streaming, safe `/api/submit` & `/api/chat/respond`, `/api/asks*`, `/api/drop`, `/api/dirs`, host/origin checks |
-| `roomdeck/static/` | Chat-first UI (`chat.js`, `deck.js`, `index.html`, `deck.css`, `room-shared.css`, `room-ui.js`, `display.js`), 8 themes (`themes.js`), `tasks.html`, `try.html` |
+| `roomdeck/topics.py`, `roomdeck/ask_store.py`, `bin/roomdeck-topics`, `bin/roomdeck-ask` | Generic `main` → `conductor` → `room-N` routing (`PASS`/`PEND`/`ACK`/`RPT`/`RELEASE`), `overview`, `status.md`, and Remind queue (`asks.json` with asks, proposals, and informational notices) |
+| `roomdeck/conductor_notices.py`, `roomdeck/conductor_step.py`, `roomdeck/idle_handover.py`, `bin/roomdeck-conductor-step` | Opt-in conductor automation (OFF by default): 3-minute notice batching, routine script passes (PASS drain, done settle, orphan cleanup), and idle parked-room handover/auto-close |
+| `roomdeck/server.py` | Stdlib `DeckHTTPServer` (`ThreadingHTTPServer`), chat & terminal SSE streaming, safe `/api/submit` & `/api/chat/respond`, `/api/asks*`, `/api/drop`, `/api/dirs`, host/origin checks |
+| `roomdeck/static/` | Chat-first UI (`chat.js`, `deck.js`, `index.html`, `deck.css`, `room-shared.css`, `room-ui.js`, `display.js`), 8 3-tier color themes (`themes.js`), `tasks.html`, `try.html` |
 | `skills/roomdeck-{talk,conductor,worker}/SKILL.md` | Bundled non-destructive etiquette skills for Talk, Conductor, and Work rooms |
 | `tests/` | Unit and integration tests (`test_room.py`, `test_server.py`, `test_install.py`, `test_themes_and_agy_band.py`, etc.) |
 

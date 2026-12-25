@@ -65,8 +65,14 @@ FILES = (
 SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
 PRIOR_SKILL_HASHES = {
     "roomdeck-talk": {"1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd"},
-    "roomdeck-conductor": {"bee440557eef7898f5469af94505d970cedf5167bd36e778174dee5060c7beb1"},
-    "roomdeck-worker": {"2c7198b9686d7957ca61233185fb2ec8b3df13ea6c59c9502485ea6cea9b0486"},
+    "roomdeck-conductor": {
+        "bee440557eef7898f5469af94505d970cedf5167bd36e778174dee5060c7beb1",
+        "8237824b150b0c0f48e9c31df5a7e72bd15da5d42285c9df9d2e430d4af72a85",
+    },
+    "roomdeck-worker": {
+        "2c7198b9686d7957ca61233185fb2ec8b3df13ea6c59c9502485ea6cea9b0486",
+        "8bc14301573e76e350b5c6eabb4617bcba67eaaddf78e5741f030bcfb91058d6",
+    },
 }
 
 

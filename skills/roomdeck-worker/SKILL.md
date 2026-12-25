@@ -57,6 +57,16 @@ Every `done` report requires either `--proposal-json <file>` or `--no-proposal-r
     "done art=<path-or-url>" --proposal-json /tmp/proposal-<task-key>.json
   ```
 
+- **Finished work with no decision left (informational notice):**
+  ```json
+  {
+    "next_action": "none",
+    "conclusion": "1-2 line summary of what changed and was verified",
+    "case": "short-topic"
+  }
+  ```
+  Passing this file via `--proposal-json` places a buttonless notice in **Remind** until the user marks it seen.
+
 - **Pure housekeeping with no follow-up:**
   ```bash
   roomdeck-topics report <room-N> RPT <task-key> \
@@ -64,4 +74,5 @@ Every `done` report requires either `--proposal-json <file>` or `--no-proposal-r
   ```
 
 - If `conductor` opens a review room and asks you to wait for `RELEASE`, park with `ruling=review-needed` and wait for `RELEASE <task-key>` before final wrap-up.
+- If you receive `HANDOVER <task-key>: write a short resume note to <path>` while parked, write a concise status/next-step note to `<path>` so your room can sleep cleanly and a fresh room can resume later.
 - Never close your own room (`roomdeck-room close` is for `conductor` or the user).
