@@ -38,6 +38,7 @@ FILES = (
     "roomdeck/conductor_notices.py",
     "roomdeck/conductor_step.py",
     "roomdeck/hooks.py",
+    "roomdeck/idle_handover.py",
     "roomdeck/room.py",
     "roomdeck/server.py",
     "roomdeck/topics.py",
