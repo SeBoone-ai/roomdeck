@@ -107,7 +107,7 @@ class Parser:
             self.pending_asks.clear()
             self.pending_action = None
             self.last_assistant_text = ""
-            events.append(dict(base, kind="status", status="interrupted", text="中断しました"))
+            events.append(dict(base, kind="status", status="interrupted", text="Interrupted"))
             return events
         bash_in = BASH_INPUT_RE.match(raw_text)
         if bash_in:

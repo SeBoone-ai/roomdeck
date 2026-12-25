@@ -17,34 +17,34 @@ const ChatMode = {
 
 const SLASH_COMMANDS = typeof SHARED_SLASH_COMMANDS !== 'undefined' ? SHARED_SLASH_COMMANDS : {
   claude: [
-    ['/model', 'モデルを切り替え（既定値を上書き、一時変更は s キー）'],
-    ['/effort', '推論レベルを切り替え（既定値を上書き）'],
-    ['/compact', '会話を圧縮してコンテキストを節約'],
-    ['/clear', '会話履歴をクリア'],
-    ['/context', 'コンテキスト使用量を確認'],
-    ['/cost', 'トークン使用量とコストを確認'],
-    ['/plan', 'プランモードに切り替え'],
-    ['/permissions', '権限設定を確認・変更'],
-    ['/status', 'セッション状態を確認'],
-    ['/help', 'ヘルプを表示'],
+    ['/model', 'Switch model (saves default; press s for temporary)'],
+    ['/effort', 'Switch reasoning effort (saves default)'],
+    ['/compact', 'Compact conversation to save context'],
+    ['/clear', 'Clear conversation history'],
+    ['/context', 'Check context usage'],
+    ['/cost', 'Check token usage and cost'],
+    ['/plan', 'Switch to plan mode'],
+    ['/permissions', 'View or change permissions'],
+    ['/status', 'Check session status'],
+    ['/help', 'Show help'],
   ],
   codex: [
-    ['/model', 'モデル・推論レベルを切り替え'],
-    ['/approvals', '承認ポリシーを変更'],
-    ['/permissions', 'サンドボックス・権限を確認'],
-    ['/compact', '会話を圧縮'],
-    ['/new', '新しいスレッドを開始'],
-    ['/diff', '現在の差分を表示'],
-    ['/status', 'セッション状態を確認'],
-    ['/review', '変更をレビュー'],
+    ['/model', 'Switch model and reasoning effort'],
+    ['/approvals', 'Change approval policy'],
+    ['/permissions', 'Check sandbox and permissions'],
+    ['/compact', 'Compact conversation'],
+    ['/new', 'Start a new thread'],
+    ['/diff', 'Show current diff'],
+    ['/status', 'Check session status'],
+    ['/review', 'Review changes'],
   ],
   agy: [
-    ['/model', '1回限りのモデル指定（/model <model> <prompt>）'],
-    ['/effort', '推論レベルを切り替え（既定値保存）'],
-    ['/compact', '会話を圧縮'],
-    ['/clear', '会話をクリア'],
-    ['/status', '状態を確認'],
-    ['/help', 'ヘルプを表示'],
+    ['/model', 'One-shot model override (/model <model> <prompt>)'],
+    ['/effort', 'Switch reasoning effort (saves default)'],
+    ['/compact', 'Compact conversation'],
+    ['/clear', 'Clear conversation'],
+    ['/status', 'Check status'],
+    ['/help', 'Show help'],
   ],
 };
 
@@ -78,19 +78,19 @@ class ChatLightbox {
     this.node.hidden = true;
     this.node.setAttribute('role', 'dialog');
     this.node.setAttribute('aria-modal', 'true');
-    this.node.setAttribute('aria-label', '画像の拡大表示');
+    this.node.setAttribute('aria-label', 'Image preview');
     const bar = chatDiv('chat-lb-bar');
     this.cap = chatDiv('chat-lb-cap');
     this.dl = document.createElement('a');
     this.dl.className = 'cb';
-    this.dl.title = '画像を保存';
-    this.dl.setAttribute('aria-label', '画像を保存');
+    this.dl.title = 'Save image';
+    this.dl.setAttribute('aria-label', 'Save image');
     this.dl.append(chatIcon('dl'));
-    this.closeBtn = chatButton('close', '閉じる (Esc)');
+    this.closeBtn = chatButton('close', 'Close (Esc)');
     bar.append(this.cap, this.dl, this.closeBtn);
     const stage = chatDiv('chat-lb-stage');
-    this.prevBtn = chatButton('prev', '前の画像', 'cb nav');
-    this.nextBtn = chatButton('next', '次の画像', 'cb nav');
+    this.prevBtn = chatButton('prev', 'Previous image', 'cb nav');
+    this.nextBtn = chatButton('next', 'Next image', 'cb nav');
     this.img = document.createElement('img');
     this.img.alt = '';
     stage.append(this.prevBtn, this.img, this.nextBtn);
@@ -170,8 +170,8 @@ class ChatView {
     this.banner = chatDiv('chat-banner');
     this.banner.hidden = true;
     this.bannerText = document.createElement('span');
-    this.bannerText.textContent = '文字画面での操作が必要です';
-    this.bannerBtn = chatButton('term', '文字画面に切り替える');
+    this.bannerText.textContent = 'Action required in terminal view';
+    this.bannerBtn = chatButton('term', 'Switch to terminal view');
     this.banner.append(this.bannerText, this.bannerBtn);
     this.log = chatDiv('chat-log');
     this.log.setAttribute('role', 'log');
@@ -184,19 +184,19 @@ class ChatView {
     this.composerNote.hidden = true;
     this.form = document.createElement('form');
     this.form.className = 'chat-composer';
-    this.attach = chatButton('plus', 'ファイルを添付');
+    this.attach = chatButton('plus', 'Attach file');
     this.refBtn = document.createElement('button');
     this.refBtn.type = 'button';
     this.refBtn.className = 'cb composer-sym';
     this.refBtn.textContent = '@';
-    this.refBtn.title = 'ファイル・参照を挿入';
-    this.refBtn.setAttribute('aria-label', 'ファイル・参照を挿入');
+    this.refBtn.title = 'Insert file reference';
+    this.refBtn.setAttribute('aria-label', 'Insert file reference');
     this.cmdBtn = document.createElement('button');
     this.cmdBtn.type = 'button';
     this.cmdBtn.className = 'cb composer-sym';
     this.cmdBtn.textContent = '/';
-    this.cmdBtn.title = 'コマンドを検索・挿入';
-    this.cmdBtn.setAttribute('aria-label', 'コマンドを検索・挿入');
+    this.cmdBtn.title = 'Search or insert slash command';
+    this.cmdBtn.setAttribute('aria-label', 'Search or insert slash command');
     this.modelPill = document.createElement('button');
     this.modelPill.type = 'button';
     this.modelPill.className = 'composer-pill model-pill';
@@ -207,15 +207,15 @@ class ChatView {
     this.effortPill.hidden = true;
     this.ctxRing = document.createElement('span');
     this.ctxRing.className = 'ctx-ring';
-    this.ctxRing.title = 'コンテキスト使用率';
+    this.ctxRing.title = 'Context usage';
     this.ctxRing.hidden = true;
     this.modePill = document.createElement('span');
     this.modePill.className = 'composer-pill mode-pill';
     this.modePill.hidden = true;
     this.planMode = false;
-    this.planBtn = chatButton('plan', 'プランモード切替（次回送信に /plan 付与）', 'cb plan-btn');
+    this.planBtn = chatButton('plan', 'Toggle plan mode (prefixes /plan on next send)', 'cb plan-btn');
     this.planBtn.setAttribute('aria-pressed', 'false');
-    this.stopBtn = chatButton('stop', '実行中の作業を中止 (空欄 Esc)', 'cb stop-btn');
+    this.stopBtn = chatButton('stop', 'Stop running task (Esc when empty)', 'cb stop-btn');
     this.stopBtn.hidden = true;
     this.composerPopup = chatDiv('composer-popup');
     this.composerPopup.hidden = true;
@@ -241,8 +241,8 @@ class ChatView {
     this.viewer.hidden = true;
     const vHead = chatDiv('chat-viewer-head');
     this.viewerTitle = chatDiv('chat-viewer-title');
-    this.viewerToggle = chatButton('code', 'ソース表示に切り替え', 'cb viewer-toggle');
-    this.viewerClose = chatButton('close', 'ビューアを閉じる', 'cb viewer-close');
+    this.viewerToggle = chatButton('code', 'Switch to source view', 'cb viewer-toggle');
+    this.viewerClose = chatButton('close', 'Close viewer', 'cb viewer-close');
     vHead.append(this.viewerTitle, this.viewerToggle, this.viewerClose);
     this.viewerBody = chatDiv('chat-viewer-body');
     this.viewer.append(vHead, this.viewerBody);
@@ -385,11 +385,11 @@ class ChatView {
     const valid = [];
     const skipped = [];
     for (const f of files || []) {
-      if (f.size > MAX_IMAGE_BYTES) { skipped.push(`${f.name || 'image'}: 10MB超`); continue; }
-      if (valid.length >= MAX_PASTE_IMAGES) { skipped.push(`最大${MAX_PASTE_IMAGES}枚まで`); break; }
+      if (f.size > MAX_IMAGE_BYTES) { skipped.push(`${f.name || 'image'}: over 10MB`); continue; }
+      if (valid.length >= MAX_PASTE_IMAGES) { skipped.push(`max ${MAX_PASTE_IMAGES} images`); break; }
       valid.push(f);
     }
-    if (skipped.length) this.showComposerNote(`画像制限 (${skipped.join(', ')})`);
+    if (skipped.length) this.showComposerNote(`Image limit (${skipped.join(', ')})`);
     if (!valid.length) return;
     const paths = await this.pane.uploadImages(valid);
     this._insertDroppedPaths(paths);
@@ -399,12 +399,12 @@ class ChatView {
     const valid = [];
     const skipped = [];
     for (const f of files || []) {
-      if (f.size === 0) { skipped.push(`${f.name || 'file'}: 空ファイル`); continue; }
-      if (f.size > MAX_DROP_BYTES) { skipped.push(`${f.name || 'file'}: 50MB超`); continue; }
-      if (valid.length >= MAX_DROP_FILES) { skipped.push(`最大${MAX_DROP_FILES}件まで`); break; }
+      if (f.size === 0) { skipped.push(`${f.name || 'file'}: empty file`); continue; }
+      if (f.size > MAX_DROP_BYTES) { skipped.push(`${f.name || 'file'}: over 50MB`); continue; }
+      if (valid.length >= MAX_DROP_FILES) { skipped.push(`max ${MAX_DROP_FILES} files`); break; }
       valid.push(f);
     }
-    if (skipped.length) this.showComposerNote(`ファイル制限 (${skipped.join(', ')})`);
+    if (skipped.length) this.showComposerNote(`File limit (${skipped.join(', ')})`);
     if (!valid.length) return;
     const paths = await this.pane.uploadDroppedFiles(valid, false);
     this._insertDroppedPaths(paths);
@@ -460,7 +460,7 @@ class ChatView {
     this.needsTerminal = false;
     this._awaitingTurnStart = false;
     this.unbound = false;
-    this.input.setAttribute('aria-label', `${room} への入力`);
+    this.input.setAttribute('aria-label', `Message to ${room}`);
     this.clear();
     const source = new EventSource(`api/chat/stream?room=${encodeURIComponent(room)}`);
     source.addEventListener('bound', e => {
@@ -555,11 +555,11 @@ class ChatView {
       const shortModel = formatModelLabel(this.model, this.cli);
       this.modelPill.replaceChildren(chatIcon('chip', 'ci'), document.createTextNode(shortModel), chatIcon('down', 'ci chev-sm'));
       this.modelPill.hidden = false;
-      this.modelPill.title = `${this.model} — クリックでモデル切替`;
+      this.modelPill.title = `${this.model} — Click to switch model`;
       this.modelPill.setAttribute('aria-label', this.modelPill.title);
       this.effortPill.replaceChildren(chatIcon('lightning', 'ci'), document.createTextNode(this.effort || 'medium'), chatIcon('down', 'ci chev-sm'));
       this.effortPill.hidden = false;
-      this.effortPill.title = `推論レベル: ${this.effort || 'medium'} — クリックで切替`;
+      this.effortPill.title = `Reasoning effort: ${this.effort || 'medium'} — Click to switch`;
       this.effortPill.setAttribute('aria-label', this.effortPill.title);
     } else {
       this.modelPill.hidden = true;
@@ -568,7 +568,7 @@ class ChatView {
     if (this.stopBtn) this.stopBtn.hidden = !this.openTurn;
     if (this.permissionMode) {
       this.modePill.textContent = `${this.permissionMode}`;
-      this.modePill.title = `権限モード: ${this.permissionMode}`;
+      this.modePill.title = `Permission mode: ${this.permissionMode}`;
       this.modePill.hidden = false;
     } else {
       this.modePill.hidden = true;
@@ -590,7 +590,7 @@ class ChatView {
     const offset = c * (1 - pct / 100);
     const tone = pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'ok';
     this.ctxRing.dataset.tone = tone;
-    this.ctxRing.title = `コンテキスト使用率: ${pct}%${u.approx ? ' (概算)' : ''}`;
+    this.ctxRing.title = `Context usage: ${pct}%${u.approx ? ' (approx)' : ''}`;
     this.ctxRing.setAttribute('aria-label', this.ctxRing.title);
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
@@ -672,7 +672,7 @@ class ChatView {
     const picker = document.createElement('button');
     picker.type = 'button';
     picker.className = 'composer-popup-item';
-    picker.textContent = 'CLI ピッカーを開く…';
+    picker.textContent = 'Open CLI picker…';
     picker.onclick = () => { this.hideComposerPopup(); this.launchModelPicker(); };
     this.composerPopup.append(sep, picker);
     this.composerPopup.hidden = false;
@@ -713,9 +713,9 @@ class ChatView {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ room: target.room, session_ref: target.sessionRef, keys: 'Escape' }),
       });
-      this.showComposerNote('中断 (Esc) を送信しました');
+      this.showComposerNote('Sent interrupt (Esc)');
     } catch {
-      this.showComposerNote('中断の送信に失敗しました');
+      this.showComposerNote('Failed to send interrupt');
     }
   }
 
@@ -823,20 +823,20 @@ class ChatView {
     const bubble = chatDiv('bubble-body');
     const badge = document.createElement('span');
     badge.className = 'queued-badge';
-    badge.textContent = '次に送信';
+    badge.textContent = 'Queued';
     bubble.append(badge);
     chatText(bubble, item.text);
     const acts = chatDiv('queued-actions');
     const resendBtn = document.createElement('button');
     resendBtn.type = 'button';
     resendBtn.className = 'queued-btn resend';
-    resendBtn.textContent = '再送';
+    resendBtn.textContent = 'Resend';
     resendBtn.hidden = true;
     resendBtn.onclick = () => this.resendFollowup(item.id);
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'queued-btn cancel';
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = 'Cancel';
     cancelBtn.onclick = () => this.removeFollowup(item.id);
     acts.append(resendBtn, cancelBtn);
     m.append(bubble, acts);
@@ -906,7 +906,7 @@ class ChatView {
     item.state = 'unsettled';
     if (item.node) item.node.classList.add('is-unsettled');
     if (item.badge) {
-      item.badge.textContent = '未確認';
+      item.badge.textContent = 'Unconfirmed';
       item.badge.classList.add('is-unsettled');
     }
     if (item.resendBtn) item.resendBtn.hidden = false;
@@ -920,7 +920,7 @@ class ChatView {
     item.sawAiReply = false;
     if (item.node) item.node.classList.remove('is-unsettled');
     if (item.badge) {
-      item.badge.textContent = '次に送信';
+      item.badge.textContent = 'Queued';
       item.badge.classList.remove('is-unsettled');
     }
     if (item.resendBtn) item.resendBtn.hidden = true;
@@ -948,7 +948,7 @@ class ChatView {
     }
     this._flushingFollowups = true;
     next.state = 'sending';
-    if (next.badge) next.badge.textContent = '送信中…';
+    if (next.badge) next.badge.textContent = 'Sending…';
     let ok = false;
     try {
       ok = await this.pane.submitChat(next.text);
@@ -1056,12 +1056,12 @@ class ChatView {
       const st = document.createElement('span');
       st.className = 'ask-history-st';
       st.append(chatIcon('ok', 'ci'));
-      const qText = action?.questions?.[0]?.question || '質問';
+      const qText = action?.questions?.[0]?.question || 'Question';
       head.append(st, chatDiv('ask-history-q', qText));
       const ansRow = chatDiv('ask-history-answer');
       const badge = document.createElement('span');
       badge.className = 'answered-badge';
-      badge.textContent = '回答済み';
+      badge.textContent = 'Answered';
       const txt = document.createElement('span');
       txt.className = 'ask-history-ans-text';
       txt.textContent = label;
@@ -1076,7 +1076,7 @@ class ChatView {
     const bubble = chatDiv('bubble-body');
     const badge = document.createElement('span');
     badge.className = 'answered-badge';
-    badge.textContent = '回答済み';
+    badge.textContent = 'Answered';
     bubble.append(badge);
     chatText(bubble, label);
     m.append(bubble);
@@ -1093,10 +1093,10 @@ class ChatView {
       });
       if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        this.showComposerNote(d.error || 'ファイルを開けませんでした');
+        this.showComposerNote(d.error || 'Could not open file');
       }
     } catch {
-      this.showComposerNote('ファイルを開けませんでした');
+      this.showComposerNote('Could not open file');
     }
   }
 
@@ -1105,16 +1105,16 @@ class ChatView {
     this.viewer.hidden = false;
     this.node.classList.add('has-viewer');
     this.viewerTitle.textContent = path.split('/').pop() || path;
-    this.viewerBody.textContent = '読み込み中…';
+    this.viewerBody.textContent = 'Loading…';
     try {
       const r = await fetch(`api/chat/file?room=${encodeURIComponent(this.room)}&path=${encodeURIComponent(path)}`);
       const d = await r.json();
-      if (!r.ok) { this.viewerBody.textContent = d.error || '読み込めませんでした'; return; }
+      if (!r.ok) { this.viewerBody.textContent = d.error || 'Could not load file'; return; }
       this.viewerData = d;
       this.viewerMode = 'rendered';
       this.renderViewer();
     } catch {
-      this.viewerBody.textContent = '読み込めませんでした';
+      this.viewerBody.textContent = 'Could not load file';
     }
   }
 
@@ -1123,7 +1123,7 @@ class ChatView {
     if (!d) return;
     this.viewerTitle.textContent = d.name || '';
     const isSource = this.viewerMode === 'source';
-    const nextLabel = isSource ? '表示に切り替え' : 'ソース表示に切り替え';
+    const nextLabel = isSource ? 'Switch to rendered view' : 'Switch to source view';
     this.viewerToggle.title = nextLabel;
     this.viewerToggle.setAttribute('aria-label', nextLabel);
     this.viewerToggle.classList.toggle('active', isSource);
@@ -1178,11 +1178,11 @@ class ChatView {
   }
 
   _choiceDisplayLabel(choice, text = '', clickedBtn = null) {
-    if (choice === 'custom') return text || 'その他';
-    if (choice === 'yes') return 'はい';
-    if (choice === 'no') return 'いいえ';
-    if (choice === 'always') return '常に許可';
-    if (choice === 'esc') return 'キャンセル';
+    if (choice === 'custom') return text || 'Other';
+    if (choice === 'yes') return 'Yes';
+    if (choice === 'no') return 'No';
+    if (choice === 'always') return 'Always allow';
+    if (choice === 'esc') return 'Cancel';
     if (clickedBtn) {
       const lbl = clickedBtn.querySelector?.('.choice-label')?.textContent?.trim();
       if (lbl) return `${choice}. ${lbl}`;
@@ -1200,7 +1200,7 @@ class ChatView {
     if (targetBtn) targetBtn.classList.add('is-selected');
     let sendingNote = this.actionDock.querySelector('.action-sending-note');
     if (!sendingNote) {
-      sendingNote = chatDiv('action-sending-note', '送信中…');
+      sendingNote = chatDiv('action-sending-note', 'Sending…');
       this.actionDock.append(sendingNote);
     }
     try {
@@ -1220,7 +1220,7 @@ class ChatView {
         if (targetBtn) targetBtn.classList.remove('is-selected');
         if (sendingNote) sendingNote.remove();
         for (const c of controls) c.disabled = false;
-        this.showComposerNote(res?.error || '応答送信に失敗しました');
+        this.showComposerNote(res?.error || 'Failed to send response');
         return false;
       }
     } finally {
@@ -1237,8 +1237,8 @@ class ChatView {
       const qs = act.questions || [];
       const first = qs[0] || {};
       const head = chatDiv('action-head');
-      head.append(chatDiv('action-title', first.question || '質問に回答してください'));
-      const askRoomBtn = chatButton('chat', 'ルームで聞く', 'cb action-ask-room');
+      head.append(chatDiv('action-title', first.question || 'Please answer the question'));
+      const askRoomBtn = chatButton('chat', 'Ask in room', 'cb action-ask-room');
       askRoomBtn.onclick = () => { if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true }); };
       head.append(askRoomBtn);
       this.actionDock.append(head);
@@ -1272,21 +1272,21 @@ class ChatView {
         cancelNum.className = 'choice-num';
         cancelNum.textContent = '×';
         const cancelBody = chatDiv('choice-body');
-        cancelBody.append(chatDiv('choice-label', '質問をキャンセル'));
+        cancelBody.append(chatDiv('choice-label', 'Cancel question'));
         cancelBtn.append(cancelNum, cancelBody);
         cancelBtn.onclick = () => this.respondAction(act.id, 'esc', '', cancelBtn);
         list.append(cancelBtn);
         this.actionDock.append(list);
       } else {
         const bar = chatDiv('action-bar');
-        const note = chatDiv('action-note', qs.length > 1 ? `質問が ${qs.length} 件あります` : '自由記述または複数選択です');
-        const termBtn = chatButton('term', '端末で回答', 'cb');
+        const note = chatDiv('action-note', qs.length > 1 ? `${qs.length} questions pending` : 'Free-form or multi-select question');
+        const termBtn = chatButton('term', 'Answer in terminal', 'cb');
         termBtn.onclick = () => this.pane.setChatPref('term');
         const cancelBtn = document.createElement('button');
         cancelBtn.type = 'button';
         cancelBtn.className = 'action-btn subtle';
         cancelBtn.dataset.choice = 'esc';
-        cancelBtn.textContent = '質問をキャンセル';
+        cancelBtn.textContent = 'Cancel question';
         cancelBtn.onclick = () => this.respondAction(act.id, 'esc', '', cancelBtn);
         bar.append(note, termBtn, cancelBtn);
         this.actionDock.append(bar);
@@ -1295,8 +1295,8 @@ class ChatView {
       const freeInput = document.createElement('input');
       freeInput.type = 'text';
       freeInput.className = 'dock-free-input';
-      freeInput.placeholder = 'その他（自分で書く）— 端末へ移らずこのまま 1 行で回答…';
-      const freeSend = chatButton('send', '送信', 'cb send');
+      freeInput.placeholder = 'Other (write your own) — answer in one line without leaving chat…';
+      const freeSend = chatButton('send', 'Send', 'cb send');
       const sendCustom = () => {
         const val = freeInput.value.trim();
         if (val) this.respondAction(act.id, 'custom', val);
@@ -1311,21 +1311,21 @@ class ChatView {
     }
     if (act.kind === 'plan_approval') {
       const head = chatDiv('action-head');
-      head.append(chatDiv('action-title', act.summary || 'プランを承認しますか？'));
+      head.append(chatDiv('action-title', act.summary || 'Approve this plan?'));
       const bar = chatDiv('action-bar');
       const yesBtn = document.createElement('button');
       yesBtn.type = 'button';
       yesBtn.className = 'action-btn primary';
-      yesBtn.textContent = 'はい';
+      yesBtn.textContent = 'Yes';
       yesBtn.dataset.choice = 'yes';
       yesBtn.onclick = () => this.respondAction(act.id, 'yes', '', yesBtn);
       const noBtn = document.createElement('button');
       noBtn.type = 'button';
       noBtn.className = 'action-btn';
-      noBtn.textContent = 'いいえ';
+      noBtn.textContent = 'No';
       noBtn.dataset.choice = 'no';
       noBtn.onclick = () => this.respondAction(act.id, 'no', '', noBtn);
-      const termBtn = chatButton('term', 'ターミナルで選ぶ', 'cb');
+      const termBtn = chatButton('term', 'Choose in terminal', 'cb');
       termBtn.onclick = () => this.pane.setChatPref('term');
       bar.append(yesBtn, noBtn, termBtn);
       this.actionDock.append(head, bar);
@@ -1339,21 +1339,21 @@ class ChatView {
         pill.textContent = act.tool;
         head.append(pill);
       }
-      head.append(chatDiv('action-title', act.summary || '実行を許可しますか？'));
+      head.append(chatDiv('action-title', act.summary || 'Allow this action?'));
       const bar = chatDiv('action-bar');
       const yesBtn = document.createElement('button');
       yesBtn.type = 'button';
       yesBtn.className = 'action-btn primary';
-      yesBtn.textContent = 'はい';
+      yesBtn.textContent = 'Yes';
       yesBtn.dataset.choice = 'yes';
       yesBtn.onclick = () => this.respondAction(act.id, 'yes', '', yesBtn);
       const noBtn = document.createElement('button');
       noBtn.type = 'button';
       noBtn.className = 'action-btn';
-      noBtn.textContent = 'いいえ';
+      noBtn.textContent = 'No';
       noBtn.dataset.choice = 'no';
       noBtn.onclick = () => this.respondAction(act.id, 'no', '', noBtn);
-      const termBtn = chatButton('term', 'ターミナルで選ぶ', 'cb');
+      const termBtn = chatButton('term', 'Choose in terminal', 'cb');
       termBtn.onclick = () => this.pane.setChatPref('term');
       bar.append(yesBtn, noBtn, termBtn);
       this.actionDock.append(head, bar);
@@ -1460,7 +1460,7 @@ class ChatView {
       this.aiHead.append(this.aiStar, this.aiWho);
       this.turnBody = chatDiv('cbody');
       const acts = chatDiv('acts');
-      const copy = chatButton('copy', '本文をコピー', 'cb chat-copy');
+      const copy = chatButton('copy', 'Copy message', 'cb chat-copy');
       acts.append(this.aiTime, copy);
       this.turn.append(this.aiHead, this.turnBody, acts);
       this.log.append(this.turn);
@@ -1605,7 +1605,7 @@ class ChatView {
       this.settleRunningTools();
       this.turn = null;
       this.toolGroup = null;
-      const label = ev.status === 'compacted' ? '― 会話を圧縮しました ―' : `― ${ev.text || 'エラー'} ―`;
+      const label = ev.status === 'compacted' ? '― Conversation compacted ―' : `― ${ev.text || 'Error'} ―`;
       const s = chatDiv('chat-status', label);
       s.dataset.n = '1';
       this.log.append(s);
@@ -1647,7 +1647,7 @@ class ChatView {
       }
     } else if (ev.kind === 'thinking') {
       const group = this.ensureToolGroup(body);
-      const d = this.block('think st-ok', chatIcon('think'), ['考えた内容']);
+      const d = this.block('think st-ok', chatIcon('think'), ['Reasoning']);
       d.querySelector('.body').textContent = ev.text;
       group.querySelector(':scope > .body').append(d);
       this.updateToolGroup(group);
@@ -1700,7 +1700,7 @@ class ChatView {
       } else if (isBang && state !== 'run') {
         const pre = document.createElement('pre');
         pre.className = 'out bang-empty';
-        pre.textContent = '(出力なし)';
+        pre.textContent = '(no output)';
         d.querySelector('.body').append(pre);
       }
       if (isBang && !this.openTurn) this._awaitingTurnStart = false;
@@ -1713,8 +1713,8 @@ class ChatView {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'chat-thumb';
-      b.title = `${ev.name} を拡大`;
-      b.setAttribute('aria-label', `${ev.name} を拡大`);
+      b.title = `Zoom ${ev.name}`;
+      b.setAttribute('aria-label', `Zoom ${ev.name}`);
       b.dataset.src = ev.src;
       b.dataset.name = ev.name;
       const img = document.createElement('img');

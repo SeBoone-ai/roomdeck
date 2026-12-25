@@ -72,7 +72,7 @@ def attach_action_meta(action, *, at="", context=""):
 def extract_pending_action(call_id, name, args):
     """Build a normalized pending_action dict for native question or plan-approval tools."""
     if name in PLAN_APPROVAL_TOOLS:
-        return {"kind": "plan_approval", "id": call_id or "plan", "name": name, "summary": "プランを承認しますか？"}
+        return {"kind": "plan_approval", "id": call_id or "plan", "name": name, "summary": "Approve this plan?"}
     if name not in QUESTION_TOOLS or not isinstance(args, dict):
         return None
     raw_qs = args.get("questions")

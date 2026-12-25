@@ -70,7 +70,7 @@ For RoomDeck host prerequisites ([Python 3.10+](https://www.python.org/downloads
 |---|---|---|
 | `agents[].label` | `string` | Provider heading shown in the Usage panel. |
 | `agents[].ok` | `boolean` | `false` renders the provider in error state (`.err`). |
-| `agents[].stale` | `boolean` | `true` dims the row (`.stale`). When `ok: false`, `stale: true`, and `windows` is empty, displays `"古い情報"`. (`ok: true` with empty `windows` and no `detail` is skipped.) |
+| `agents[].stale` | `boolean` | `true` dims the row (`.stale`). When `ok: false`, `stale: true`, and `windows` is empty, displays `"Stale"`. (`ok: true` with empty `windows` and no `detail` is skipped.) |
 | `agents[].detail` | `string` *(optional)* | Optional status/error code read by `deck.js` (`usageStatusText()`). **Important**: `server.py` (`_format_usage()`) currently forwards only `label`, `ok`, `stale`, and `windows` (dropping `detail`), so at runtime `detail` is empty unless `server.py` is extended to pass it through. To preserve cached bars on transient errors, return `ok: true, stale: true` with the last valid `windows`. |
 | `windows[].win` | `string` | Window key. Built-in labels & pace durations: `5h` / `session` (5h), `7d` / `weekly_all` (168h), `weekly_scoped` (`Scoped`, 168h), `3p-5h` (`Other 5h`, 5h), `3p-7d` (`Other 7d`, 168h), `argon-7d` (`Argon 7d`, 168h). Prepaid credits use `credit $<balance>` or `credit <name> $<balance>`. |
 | `windows[].pct` | `number` | Used percentage `0–100`. For `credit ...` windows only, values `> 100` render an over-cap indicator. |
@@ -81,13 +81,13 @@ For RoomDeck host prerequisites ([Python 3.10+](https://www.python.org/downloads
 - **Pace marker (`evenPoint`)**: For windows with a known duration (`5h`, `7d`, `session`, `weekly_all`, `weekly_scoped`, `3p-5h`, `3p-7d`, `argon-7d`) and `reset > 0`, RoomDeck draws a vertical tick at `(now - start) / (end - start) * 100` and shifts the bar hue from green (under pace) through yellow (on pace) to red (over pace).
 - **Prepaid credits (`reset: 0`)**: Any `win` starting with `"credit "` skips the pace marker and displays the balance token (e.g. `$18.50`) below the bar instead of a reset timestamp.
 - **Empty-`windows` outcomes (current `server.py` behavior)**:
-  - `ok: false, stale: false` → `"取得失敗"`
-  - `ok: false, stale: true` → `"古い情報"`
+  - `ok: false, stale: false` → `"Fetch failed"`
+  - `ok: false, stale: true` → `"Stale"`
   - `ok: true` with empty `windows` → row is hidden (skipped by `renderUsage()`).
 - **Error `detail` codes** (only effective if `server.py` `_format_usage()` is extended to forward `detail`; `usageStatusText()` in `deck.js` checks these when `windows` is empty):
-  - Auth required (`"再認証要"`): `http-401`, `http-403`, `no-token`, `auth-error`, `token-expired`
-  - Rate-limited (`"一時制限中"`): `http-429`, `backoff-active`, `cli-throttle`
-  - Other: any other string when `ok: false` shows `"取得失敗"` (with `detail` as tooltip).
+  - Auth required (`"Re-auth needed"`): `http-401`, `http-403`, `no-token`, `auth-error`, `token-expired`
+  - Rate-limited (`"Rate-limited"`): `http-429`, `backoff-active`, `cli-throttle`
+  - Other: any other string when `ok: false` shows `"Fetch failed"` (with `detail` as tooltip).
 
 ---
 
