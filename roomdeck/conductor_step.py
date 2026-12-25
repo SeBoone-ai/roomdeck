@@ -1,0 +1,356 @@
+"""Opt-in routine conductor automation script for standalone RoomDeck.
+
+Handles repetitive conductor bookkeeping deterministically in Python so the conductor
+AI room only wakes for genuine decisions:
+- Flush due bundled notices (conductor_notices)
+- Deliver queued PASS tickets once the conductor input is free
+- Settle completed work-room RPT done reports (release traffic + close on close=request)
+- Reap orphaned idle work rooms past the configured idle timeout
+- Run idle parked-room handover & close (when enabled)
+
+OFF by default. Enable in ~/.config/roomdeck/config.json:
+  {"conductor": {"auto_step": true}}
+"""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from . import chat, conductor_notices, room, topics
+
+log = logging.getLogger("roomdeck.conductor_step")
+
+KILL_SWITCH_FILENAME = "conductor-step.disabled"
+DEFAULT_ORPHAN_IDLE_S = 30 * 60
+_WORK_ROOM_RE = re.compile(r"^room-[1-9][0-9]?$")
+_CLOSE_REQUEST_RE = re.compile(r"(?:^|\s)close=request(?:\s|$)")
+
+
+def kill_switch_path() -> Path:
+    return room.state_dir() / KILL_SWITCH_FILENAME
+
+
+def cursor_path() -> Path:
+    return topics.folder() / "conductor-cursor.json"
+
+
+def audit_log_path() -> Path:
+    return topics.folder() / "conductor-step.log"
+
+
+def is_work_room(name: str) -> bool:
+    return bool(_WORK_ROOM_RE.fullmatch(str(name or "")))
+
+
+def _conductor_cfg() -> dict[str, Any]:
+    cfg = room.config().get("conductor")
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def is_enabled() -> bool:
+    """True only when explicitly enabled in config or env and kill-switch file is absent."""
+    if kill_switch_path().exists():
+        return False
+    env_val = os.environ.get("ROOMDECK_AUTO_STEP", "").strip().lower()
+    if env_val in ("0", "false", "no", "off"):
+        return False
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    return _conductor_cfg().get("auto_step") is True
+
+
+def orphan_idle_seconds() -> int:
+    raw = _conductor_cfg().get("orphan_idle_seconds", DEFAULT_ORPHAN_IDLE_S)
+    try:
+        return max(60, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_ORPHAN_IDLE_S
+
+
+def _now_iso(ts: float | None = None) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts if ts is not None else time.time()))
+
+
+def _load_cursor() -> dict[str, Any]:
+    data = topics.read_json(cursor_path(), {})
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("settled_reports", [])
+    return data
+
+
+def _save_cursor(cursor: dict[str, Any]) -> None:
+    path = cursor_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Keep bounded history so cursor file stays compact.
+    settled = cursor.get("settled_reports")
+    if isinstance(settled, list) and len(settled) > 500:
+        cursor["settled_reports"] = settled[-500:]
+    topics.atomic(path, json.dumps(cursor, ensure_ascii=False, indent=2))
+
+
+def _append_audit(record: dict[str, Any]) -> None:
+    path = audit_log_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        log.warning("failed to write conductor-step audit log: %s", exc)
+
+
+def room_input_is_free(target: str) -> bool:
+    """True when target tmux room exists and is not blocked on an approval/question dialog."""
+    if room.tmux("has-session", "-t", f"={target}").returncode != 0:
+        return False
+    try:
+        status = chat.room_status(target)
+        if status.get("pending_action"):
+            return False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("room_status check failed for %s: %s", target, exc)
+    try:
+        state = room.classify(target)
+        if state == "approval":
+            return False
+    except Exception as exc:  # noqa: BLE001
+        log.warning("room.classify failed for %s: %s", target, exc)
+    return True
+
+
+def deliver_to_room(target: str, text: str, *, paste_wait_s: float = 0.25) -> bool:
+    """Deliver a single line into a tmux room only when its input is free."""
+    if not room_input_is_free(target):
+        return False
+    try:
+        room.send_text(target, text)
+        if paste_wait_s > 0:
+            time.sleep(min(paste_wait_s, 1.0))
+        return True
+    except (OSError, room.RoomError) as exc:
+        log.warning("deliver_to_room failed for %s: %s", target, exc)
+        return False
+
+
+def _list_rooms_with_idle(now: float) -> list[dict[str, Any]]:
+    try:
+        sessions = room.sessions()
+    except (OSError, room.RoomError) as exc:
+        log.warning("room.sessions failed: %s", exc)
+        return []
+    out = []
+    for s in sessions:
+        if not s.get("room"):
+            continue
+        name = s["name"]
+        item = dict(s)
+        idle_s = 0.0
+        try:
+            st = chat.room_status(name)
+            item["open_turn"] = bool(st.get("open_turn"))
+            item["pending_action"] = st.get("pending_action")
+            mtime = st.get("log_mtime")
+            if isinstance(mtime, (int, float)) and mtime > 0:
+                idle_s = max(0.0, now - float(mtime))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("room_status failed for %s: %s", name, exc)
+            item.setdefault("open_turn", False)
+            item.setdefault("pending_action", None)
+        item["idle_s"] = idle_s
+        out.append(item)
+    return out
+
+
+def _safe_close_work_room(target: str, *, session_ref: str = "") -> None:
+    if not is_work_room(target):
+        raise ValueError(f"refusing to auto-close non-work room: {target}")
+    try:
+        room.mark_closed(target)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("mark_closed failed for %s: %s", target, exc)
+    room.close(target, session_ref=session_ref or None)
+
+
+def _run_idle_handover_hook(rooms_list: list[dict[str, Any]], *, now: float, dry_run: bool) -> dict[str, Any]:
+    try:
+        from . import idle_handover
+    except ImportError:
+        return {"status": "unavailable"}
+    return idle_handover.run_pass(rooms_list, now=now, dry_run=dry_run)
+
+
+def step(*, force: bool = False, dry_run: bool = False, now: float | None = None) -> dict[str, Any]:
+    """Execute one serialized, idempotent conductor maintenance pass."""
+    if not force and not is_enabled():
+        return {"status": "disabled"}
+
+    ts = time.time() if now is None else float(now)
+    lock_path = topics.folder() / "conductor-step.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(lock_path, "w", encoding="utf-8") as lock_fh:
+        try:
+            fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"status": "busy"}
+
+        cursor = _load_cursor()
+        settled_set = set(cursor.get("settled_reports") or [])
+        rooms_list = _list_rooms_with_idle(ts)
+        by_name = {r["name"]: r for r in rooms_list}
+
+        result: dict[str, Any] = {
+            "status": "ok",
+            "ts": _now_iso(ts),
+            "dry_run": dry_run,
+            "notices": {"status": "skipped"},
+            "passes_delivered": [],
+            "done_settled": [],
+            "orphans_closed": [],
+            "idle_handover": {"status": "skipped"},
+        }
+
+        # 1. Flush due bundled notices to conductor when open and input is free.
+        if room_input_is_free(room.CONDUCTOR):
+            if dry_run:
+                pending = conductor_notices.pending_notices()
+                result["notices"] = {"status": "dry_run", "pending": len(pending)}
+            else:
+                result["notices"] = conductor_notices.flush_due(
+                    lambda line: deliver_to_room(room.CONDUCTOR, line),
+                    now=ts,
+                )
+
+        # 2. Drain open PASS tickets in receipt state.
+        if room_input_is_free(room.CONDUCTOR):
+            for tpath in sorted(topics.folder().glob("t-*.json")):
+                ticket = topics.read_json(tpath)
+                if not isinstance(ticket, dict):
+                    continue
+                if ticket.get("action") != "pass" or ticket.get("state") != "receipt":
+                    continue
+                tid = str(ticket.get("id") or tpath.stem)
+                msg_path = str(ticket.get("msg") or "")
+                line = f"[roomdeck->conductor] PASS {tid} read {msg_path}".strip()
+                if dry_run:
+                    result["passes_delivered"].append(tid)
+                elif deliver_to_room(room.CONDUCTOR, line):
+                    ticket["state"] = "ready"
+                    ticket["delivered_at"] = _now_iso(ts)
+                    topics.atomic(tpath, json.dumps(ticket, ensure_ascii=False, indent=2))
+                    result["passes_delivered"].append(tid)
+
+        # 3. Settle completed work-room RPT done reports with close=request.
+        reports_dir = topics.folder() / "reports"
+        if reports_dir.is_dir():
+            for rpath in sorted(reports_dir.glob("*-RPT.json")):
+                rep = topics.read_json(rpath)
+                if not isinstance(rep, dict):
+                    continue
+                key = str(rep.get("key") or "")
+                src = str(rep.get("room") or "")
+                summary = str(rep.get("summary") or "").strip()
+                if not key or key in settled_set or not is_work_room(src):
+                    continue
+                if not summary.startswith("done") or not _CLOSE_REQUEST_RE.search(summary):
+                    continue
+                r_info = by_name.get(src)
+                if r_info and (r_info.get("open_turn") or r_info.get("pending_action")):
+                    continue
+                if not dry_run:
+                    try:
+                        topics.release(src, key)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("topics.release failed for %s/%s: %s", src, key, exc)
+                    if r_info:
+                        try:
+                            _safe_close_work_room(src, session_ref=str(r_info.get("session_ref") or ""))
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("close failed for %s: %s", src, exc)
+                        by_name.pop(src, None)
+                    settled_set.add(key)
+                    cursor["settled_reports"].append(key)
+                result["done_settled"].append(key)
+
+        # 4. Reap orphaned idle work rooms not bound to any active job.
+        traffic = topics.read_json(topics.folder() / "traffic", {})
+        active_rooms = {
+            str(v.get("room") or "")
+            for v in (traffic.values() if isinstance(traffic, dict) else [])
+            if isinstance(v, dict) and not v.get("released") and v.get("room")
+        }
+        threshold = orphan_idle_seconds()
+        for r_info in list(by_name.values()):
+            name = r_info["name"]
+            if not is_work_room(name) or name in active_rooms:
+                continue
+            if r_info.get("open_turn") or r_info.get("pending_action"):
+                continue
+            if r_info.get("state") == "working":
+                continue
+            if float(r_info.get("idle_s") or 0.0) < float(threshold):
+                continue
+            if not dry_run:
+                try:
+                    _safe_close_work_room(name, session_ref=str(r_info.get("session_ref") or ""))
+                    by_name.pop(name, None)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("orphan close failed for %s: %s", name, exc)
+                    continue
+            result["orphans_closed"].append(name)
+
+        # 5. Idle parked-room handover & close (opt-in hook).
+        result["idle_handover"] = _run_idle_handover_hook(list(by_name.values()), now=ts, dry_run=dry_run)
+
+        # 6. Refresh status.md and persist cursor + audit record.
+        if not dry_run:
+            cursor["last_run_at"] = _now_iso(ts)
+            _save_cursor(cursor)
+            try:
+                topics.refresh_card()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("refresh_card failed: %s", exc)
+            _append_audit(result)
+
+        return result
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="roomdeck-conductor-step")
+    parser.add_argument("--once", action="store_true", help="run a single maintenance pass (default)")
+    parser.add_argument("--force", action="store_true", help="run even when conductor.auto_step is false")
+    parser.add_argument("--dry-run", action="store_true", help="report actions without mutating rooms or state")
+    parser.add_argument("--status", action="store_true", help="print current opt-in config status and exit")
+    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    args = parser.parse_args(argv)
+
+    if args.status:
+        payload = {
+            "enabled": is_enabled(),
+            "notice_window_seconds": conductor_notices.window_seconds(),
+            "orphan_idle_seconds": orphan_idle_seconds(),
+            "pending_notices": len(conductor_notices.pending_notices()),
+            "kill_switch": kill_switch_path().exists(),
+        }
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False))
+        else:
+            print(f"auto_step={'on' if payload['enabled'] else 'off'} notice_window={payload['notice_window_seconds']}s orphan_idle={payload['orphan_idle_seconds']}s pending_notices={payload['pending_notices']}")
+        return 0
+
+    res = step(force=args.force, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print(f"status={res['status']} passes={len(res.get('passes_delivered', []))} settled={len(res.get('done_settled', []))} orphans={len(res.get('orphans_closed', []))}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
