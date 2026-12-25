@@ -55,7 +55,8 @@ Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, and `r
 | `roomdeck-room open <client> --dir <dir> --name "<label>" --detach` | Open a new `room-N` (or `--role main\|conductor\|watch`) |
 | `roomdeck-room send <room-N> "<line>"` | Send a line (and Enter) to another room |
 | `roomdeck-room ls [--json]` / `classify <room-N>` / `close <room-N>` | List, inspect, or close rooms |
-| `roomdeck-ask add --from <room-N> --room <room-N> --yes "..." --no "..." "<q>"` | Queue a Remind decision card |
+| `roomdeck-ask add --from <room-N> --room <room-N> --yes "..." --no "..." "<q>"` | Queue a Remind decision card (`--kind notice` for an informational notice) |
+| `roomdeck-conductor-step [--once] [--force] [--dry-run] [--status] [--json]` | Run one opt-in conductor maintenance pass (notice flush, PASS drain, done settle, orphan & idle handover close) |
 
 ## 3. Copy-Paste `CLAUDE.md` / `AGENTS.md` Snippet
 
@@ -67,3 +68,42 @@ Add this snippet to your global `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` (o
 - In `conductor`, follow the `roomdeck-conductor` skill: accept `PASS` tickets (`roomdeck-topics accept`), isolate parallel repo work with `git worktree`, dispatch via `roomdeck-room open` + `roomdeck-topics route` + `roomdeck-room send`, track `ACK`/`RPT`/`RELEASE`, and refresh `status.md` (`roomdeck-topics card --auto`).
 - In `room-N` workers, follow the `roomdeck-worker` skill: send `ACK` on receipt, work and verify in isolation, escalate blocking user decisions via `roomdeck-ask add`, and finish with `roomdeck-topics report <room-N> RPT <task-key> "done art=..." --proposal-json <file>` (or `--no-proposal-reason`). Never close your own room.
 ```
+
+## 4. Opt-in Conductor Automation (OFF by Default)
+
+All autonomous room-closing and notice-batching features are **OFF by default** so RoomDeck never closes rooms or delays messages unless you opt in via `~/.config/roomdeck/config.json`:
+
+```json
+{
+  "conductor": {
+    "auto_step": true,
+    "notice_window_seconds": 180,
+    "orphan_idle_seconds": 1800,
+    "idle_handover_close": {
+      "enabled": true,
+      "idle_minutes": 30,
+      "answer_minutes": 15
+    }
+  }
+}
+```
+
+- **`conductor.notice_window_seconds`** (default `0`, recommended `180`): Bundles routine non-urgent `ACK` / `RPT` / `RELEASE` notices to `conductor` for up to 3 minutes. Urgent notices (`ruling=ASK`, `ASK:`, `ALERT:`, `PASS`, `STALL`) bypass the window immediately. The RoomDeck server flushes due notices automatically every 15 seconds whenever this setting is non-zero.
+- **`conductor.auto_step`** (default `false`): Enables automatic maintenance passes (run every 15 seconds by the RoomDeck server, or manually via `roomdeck-conductor-step --once` / `--dry-run`) to flush due notices, deliver open `PASS` tickets when conductor input is free, settle completed `done ... close=request` work rooms, and reap orphaned idle **conductor-managed** work rooms (only rooms whose `@room_parent` is `conductor`; rooms opened manually from the UI or Tasks screen are never reaped, even when reusing a previously routed room name).
+- **`conductor.idle_handover_close`** (default `false`): Runs automatically inside the server maintenance loop (with or without `auto_step`). When a parked work room (`RPT <task-key> park ... close=keep`) stays quiet for `idle_minutes` (default `30`), requests a short `HANDOVER` resume note to `~/.local/state/roomdeck/topics/handovers/<task-key>.md`, closes the tmux room cleanly (falling back to an automatic handover summary if unanswered after `answer_minutes`), marks the job `state="hold"` in `status.md` and `roomdeck-topics overview`, and notifies `conductor`. Resume later in any fresh work room with `roomdeck-topics route <task-key> ... <room-N>`.
+- **Instant kill switches**: Touch `~/.local/state/roomdeck/conductor-step.disabled` or `~/.local/state/roomdeck/idle-handover-close.disabled` to pause automation immediately without editing `config.json`.
+
+## 5. Informational Notices Without Yes/No Buttons
+
+When finished work has no decision left for the user, pass a notice JSON to `roomdeck-topics report ... --proposal-json`:
+
+```json
+{
+  "next_action": "none",
+  "conclusion": "Updated the documentation and verified all tests pass.",
+  "case": "docs"
+}
+```
+
+RoomDeck places it in the **Notices** section of the **Remind** tab without Yes/No buttons, keeping it visible until you click **Mark as seen**.
+

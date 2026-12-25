@@ -83,7 +83,7 @@ class Parser:
             self.pending_asks.clear()
             self.pending_action = None
             self.last_assistant_text = ""
-            return [dict(base, kind="status", status="interrupted", text="中断しました")]
+            return [dict(base, kind="status", status="interrupted", text="Interrupted")]
         if ptype == "thread_settings_applied":
             model = payload.get("model")
             if isinstance(model, str) and model:

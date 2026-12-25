@@ -2,7 +2,7 @@
 
 const KEYMAP = { Escape: 'Escape', Backspace: 'BSpace', Delete: 'DC', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left',
   ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
-const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'シェル' };
+const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'Shell' };
 function roomDisplayName(name) {
   return name === 'main' ? 'Talk' : name;
 }
@@ -13,9 +13,8 @@ function roomDetail(name, label) {
 }
 
 const isPersonalWorkRoom = name => /^room-[1-9][0-9]?$/.test(name);
-const COMMAND_TEXT = { intercom: 'インカムで連絡が来てないかみて', progress: '進捗は？', compact: '/compact', wrapup: 'おつかれさま' };
-const INTERCOM_READERS = new Set(['main']);
-const THREAD_STATUS_LABELS = { waiting: '返信待ち', acked: '着手済', handed: '引き渡し済', answered: '回答済', noted: '検知のみ', quarantined: '不正形式' };
+const COMMAND_TEXT = { progress: 'Status update?', compact: '/compact', wrapup: 'Wrap up this session' };
+const THREAD_STATUS_LABELS = { waiting: 'Waiting', acked: 'In progress', handed: 'Handed off', answered: 'Answered', noted: 'Noted', quarantined: 'Invalid' };
 const threadStatusLabel = t => t?.status_label || THREAD_STATUS_LABELS[t?.status] || t?.status || '';
 const ICONS = {
   headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
@@ -39,6 +38,8 @@ const ICONS = {
   chevronDown: '<polyline points="6 9 12 15 18 9"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   power: '<path d="M12 3v9M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+  rooms: '<rect x="8" y="8" width="13" height="12" rx="1.5"/><path d="M16 4H4.5A1.5 1.5 0 0 0 3 5.5V15"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/>',
   splitUp: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 7l-2 2M12 7l2 2"/>',
   splitDown: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 12h18M12 17l-2-2M12 17l2-2"/>',
   splitLeft: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18M7 12l2-2M7 12l2 2"/>',
@@ -49,7 +50,7 @@ const ICONS = {
 };
 function svgIcon(paths, cls = 'ui-svg') {
   const wrap = el('span', cls);
-  wrap.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  wrap.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   return wrap;
 }
 function iconButton(paths, title, ariaLabel = title, cls = 'icon-btn') {
@@ -57,16 +58,17 @@ function iconButton(paths, title, ariaLabel = title, cls = 'icon-btn') {
   b.type = 'button';
   b.title = title;
   b.setAttribute('aria-label', ariaLabel);
-  b.innerHTML = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  b.innerHTML = `<svg class="ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   return b;
 }
 const RENAME = '__rename';
 const MENU_OPTION = '__menu';
 const SIDE_TABS = ['room', 'remind'];
 const ASK_DECISION_TOASTS = {
-  yes: '「はい」を送信しました',
-  no: '「いいえ」を送信しました',
-  approve_rec: '推奨案で進めます',
+  yes: 'Sent "Yes"',
+  no: 'Sent "No"',
+  approve_rec: 'Proceeding with recommended option',
+  seen: 'Marked as seen',
 };
 const STATE_LABELS = { working: 'Working', input: 'Input', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
 const STATE_BADGE_TEXT = { working: 'Working', input: 'Idle', approval: 'Approval', standby: 'Idle', ended: 'Ended', unknown: 'Unknown' };
@@ -222,7 +224,7 @@ async function pump() {
       ok = true;
     } catch (err) {
       if (item.pane.viewGen === item.viewGen && item.pane.room === item.room) {
-        item.pane.fail(`送れませんでした: ${err.message}`);
+        item.pane.fail(`Failed to send: ${err.message}`);
       }
     }
     outbox.items.shift();
@@ -278,14 +280,14 @@ class Pane {
     this.select = el('select', 'room-select');
     this.cwd = el('span', 'cwd');
     this.err = el('span', 'err');
-    this.latestBtn = iconButton(ICONS.down, '最新へ', '最新へ', 'icon-btn pane-latest-btn');
+    this.latestBtn = iconButton(ICONS.down, 'Jump to latest', 'Jump to latest', 'icon-btn pane-latest-btn');
     this.latestBtn.hidden = true;
     this.latestBtn.onclick = () => {
       if (this.gk) this.postGk({ type: 'roomdeck-command', command: 'scroll-latest' });
       else if (this.chat && !this.chat.node.hidden) this.chat.scrollToEnd();
       else { this._userScrolledUp = false; this.screen.scrollTop = this.screen.scrollHeight; this.updateLatestBtn(false); }
     };
-    this.arrows = [['up', ICONS.splitUp, '上に分割'], ['down', ICONS.splitDown, '下に分割'], ['left', ICONS.splitLeft, '左に分割'], ['right', ICONS.splitRight, '右に分割']].map(([dir, icon, label]) => {
+    this.arrows = [['up', ICONS.splitUp, 'Split up'], ['down', ICONS.splitDown, 'Split down'], ['left', ICONS.splitLeft, 'Split left'], ['right', ICONS.splitRight, 'Split right']].map(([dir, icon, label]) => {
       const b = iconButton(icon, label, label, 'icon-btn split-btn');
       b.onclick = () => this.deck.split(this, dir);
       return b;
@@ -296,7 +298,7 @@ class Pane {
     this.gkBrowserBtn.rel = 'noopener';
     this.gkBrowserBtn.title = 'Browser';
     this.gkBrowserBtn.setAttribute('aria-label', 'Browser');
-    this.gkBrowserBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.browser}</svg>`;
+    this.gkBrowserBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.browser}</svg>`;
     this.gkBrowserBtn.hidden = true;
     this.gkMode = null;
     this.gkCli = '';
@@ -306,21 +308,20 @@ class Pane {
     this.stateBadge = el('span', 'state-badge');
     this.stateBadge.hidden = true;
     this.smaller = el('button', 'size-btn', '−');
-    this.smaller.title = '文字を小さく';
-    this.smaller.setAttribute('aria-label', '文字を小さく');
+    this.smaller.title = 'Smaller text';
+    this.smaller.setAttribute('aria-label', 'Smaller text');
     this.bigger = el('button', 'size-btn', '＋');
-    this.bigger.title = '文字を大きく';
-    this.bigger.setAttribute('aria-label', '文字を大きく');
+    this.bigger.title = 'Larger text';
+    this.bigger.setAttribute('aria-label', 'Larger text');
     this.fsVal = el('span', 'fs-val', String(baseFs()));
     this.fsGroup = el('span', 'fs-group');
     this.fsGroup.append(this.smaller, this.fsVal, this.bigger);
-    this.hideBtn = iconButton(ICONS.close, '画面から外す（ルームは動き続ける）', '画面から外す', 'hide-btn');
-    this.closeBtn = iconButton(ICONS.power, 'セッションを終了する', 'セッションを終了する', 'icon-btn close-btn danger');
-    this.intercomBtn = iconButton(ICONS.headphones, 'インカム確認');
+    this.hideBtn = iconButton(ICONS.close, 'Hide pane (room keeps running)', 'Hide pane', 'hide-btn');
+    this.closeBtn = iconButton(ICONS.power, 'Close session', 'Close session', 'icon-btn close-btn danger');
     const topicSpecs = {
-      new: [ICONS.plus, '新しい話題 (new)', '新しい話題'],
-      pass: [ICONS.skipNext, '次へ送る (pass)', '次へ送る'],
-      pend: [ICONS.pause, '保留にする (pend)', '保留にする'],
+      new: [ICONS.plus, 'New topic (new)', 'New topic'],
+      pass: [ICONS.skipNext, 'Pass to conductor (pass)', 'Pass to conductor'],
+      pend: [ICONS.pause, 'Hold topic (pend)', 'Hold topic'],
     };
     this.topicButtons = ['new', 'pass', 'pend'].map(action => {
       const [paths, title, aria] = topicSpecs[action];
@@ -349,7 +350,7 @@ class Pane {
     this.navKeys.append(this.navBackBtn);
     this.bottomBar = typeof createRoomBottomBar === 'function'
       ? createRoomBottomBar({
-          extraControls: [...this.topicButtons, this.intercomBtn, this.navToggleBtn, this.navKeys],
+          extraControls: [...this.topicButtons, this.navToggleBtn, this.navKeys],
           onCompact: () => this.command('compact'),
           onProgress: () => this.command('progress'),
           onWrapup: () => this.command('wrapup'),
@@ -365,10 +366,10 @@ class Pane {
       this.wrapupBtn = this.bottomBar.wrapupBtn;
       this.answersChatBtn = this.bottomBar.viewBtn;
     } else {
-      this.progressBtn = iconButton(ICONS.progress, '進捗は？', '進捗は？', 'icon-btn');
+      this.progressBtn = iconButton(ICONS.progress, 'Status update?', 'Status update?', 'icon-btn');
       this.compactBtn = iconButton(ICONS.compress, 'Compact', 'Compact', 'icon-btn');
-      this.wrapupBtn = iconButton(ICONS.moon, 'おつかれさま（終了）', 'おつかれさま', 'icon-btn wrapup');
-      this.answersChatBtn = iconButton(ICONS.chat, 'チャット画面に切り替え', 'チャット画面に切り替え', 'icon-btn answers-chat-btn is-active');
+      this.wrapupBtn = iconButton(ICONS.moon, 'Wrap up session', 'Wrap up session', 'icon-btn wrapup');
+      this.answersChatBtn = iconButton(ICONS.chat, 'Switch to chat view', 'Switch to chat view', 'icon-btn answers-chat-btn is-active');
       this.answersFooterGroup = el('span', 'footer-icon-group');
       this.answersFooterGroup.append(this.compactBtn, this.progressBtn, this.wrapupBtn, this.answersChatBtn);
       this.answers = el('div', 'answers pane-footer');
@@ -380,11 +381,11 @@ class Pane {
         const label = word === 'yes' ? 'YES' : word === 'no' ? 'No' : word;
         const b = el('button', word === 'yes' || word === 'no' ? 'choice-yn' : 'choice-num', label);
         b.dataset.word = word;
-        b.title = word === 'yes' ? 'はい (Y)' : word === 'no' ? 'いいえ (N)' : word;
+        b.title = word === 'yes' ? 'Yes (Y)' : word === 'no' ? 'No (N)' : word;
         if (word === 'yes' || word === 'no') this.choices.append(b);
         else this.choiceNumGroup.append(b);
       }
-      this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.intercomBtn, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
+      this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
     }
     this.tabSpacer = el('span', 'tab-spacer');
     this.tab.append(this.latestBtn, this.menuBtn, this.stateDot, this.select, this.cliBadge, this.stateBadge, this.cwd, this.err, this.tabSpacer, this.gkBrowserBtn, this.fsGroup, ...this.arrows, this.hideBtn, this.closeBtn);
@@ -401,15 +402,15 @@ class Pane {
     this.menuSlot = el('div', 'menu-slot');
     this.menuSlot.hidden = true;
     this.toastEl = el('div', 'toast');
-    this.toastEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-    this.toastEl.setAttribute('aria-label', 'コピーしました');
+    this.toastEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    this.toastEl.setAttribute('aria-label', 'Copied');
     this.answers.hidden = true;
     this.chat = typeof ChatView !== 'undefined' ? new ChatView(this) : null;
     this.pickerPending = null;
     this.returnChatBar = el('div', 'picker-return-bar');
     this.returnChatBar.hidden = true;
-    const returnText = el('span', 'picker-return-text', 'ピッカー操作中');
-    const returnBtn = iconButton(ICONS.chat, 'チャットへ戻る', 'チャットへ戻る', 'icon-btn picker-return-btn');
+    const returnText = el('span', 'picker-return-text', 'Using terminal picker');
+    const returnBtn = iconButton(ICONS.chat, 'Back to chat', 'Back to chat', 'icon-btn picker-return-btn');
     returnBtn.type = 'button';
     returnBtn.onclick = () => { this.pickerPending = null; this.setChatPref('chat'); };
     this.returnChatBar.append(returnText, returnBtn);
@@ -479,12 +480,11 @@ class Pane {
     this.bigger.onclick = () => (this.isMenuPane ? this.deck.setSideFont(this.deck.sideFontSize() + 1) : this.setFont(this.fontSize() + 1));
     this.hideBtn.onclick = () => this.deck.removePane(this);
     this.closeBtn.onclick = () => this.closeRoom();
-    this.intercomBtn.onclick = () => this.command('intercom');
     if (!this.bottomBar) {
       this.progressBtn.onclick = () => this.command('progress');
       this.compactBtn.onclick = () => this.command('compact');
       if (typeof guardTwoStepButton === 'function') {
-        guardTwoStepButton(this.wrapupBtn, () => this.command('wrapup'), { armedLabel: 'もう一度押しておつかれさまを送信' });
+        guardTwoStepButton(this.wrapupBtn, () => this.command('wrapup'), { armedLabel: 'Press again to wrap up session' });
       } else {
         this.wrapupBtn.onclick = () => this.command('wrapup');
       }
@@ -697,7 +697,7 @@ class Pane {
         if (!res.ok) throw new Error(data.error || res.status);
         paths.push(shellEscape(data.path));
       } catch (err) {
-        if (this.isCurrent(target)) this.fail(`${file.name} を渡せませんでした: ${err.message}`);
+        if (this.isCurrent(target)) this.fail(`Could not upload ${file.name}: ${err.message}`);
       }
     }
     return paths;
@@ -732,7 +732,7 @@ class Pane {
   sendView() {
     this.fsVal.textContent = this.fontSize();
     if (!this.frameEl || !this.deck.gkBase) return;
-    this.frameEl.contentWindow.postMessage({ type: 'roomdeck-view', fontSize: this.fontSize(), theme: gkTheme() },
+    this.frameEl.contentWindow.postMessage({ type: 'roomdeck-view', fontSize: this.fontSize(), theme: resolveThemeName(currentTheme()) },
       new URL(this.deck.gkBase).origin);
   }
 
@@ -919,7 +919,7 @@ class Pane {
 
   async respondChatAction(actionId, choice, text = '') {
     const target = this.captureTarget();
-    if (!target.room || !target.sessionRef) return { ok: false, error: '対象のルームが特定できません' };
+    if (!target.room || !target.sessionRef) return { ok: false, error: 'Target room not found' };
     try {
       const payload = { room: target.room, session_ref: target.sessionRef, action_id: actionId, choice };
       if (text) payload.text = text;
@@ -934,12 +934,12 @@ class Pane {
           ok: false,
           status: r.status,
           stale: Boolean(data.stale),
-          error: data.error || `応答送信に失敗しました (${r.status})`,
+          error: data.error || `Failed to send response (${r.status})`,
         };
       }
       return { ok: true, ...data };
     } catch (err) {
-      return { ok: false, error: err?.message || '応答送信に失敗しました' };
+      return { ok: false, error: err?.message || 'Failed to send response' };
     }
   }
 
@@ -967,7 +967,7 @@ class Pane {
       while (this.isCurrent(target) && this.deck.conductor) {
         const result = await post('api/topic', request);
         if (!this.isCurrent(target)) break;
-        const labels = {draft:'Talk の伝言待ち', receipt:action === 'pend' ? 'Talk の保留登録待ち' : 'Conductor の受領待ち', guide:'会話は更新済み・カードを再表示', done:''};
+        const labels = {draft:'Waiting for Talk draft', receipt:action === 'pend' ? 'Waiting for Talk to record hold' : 'Waiting for Conductor receipt', guide:'Conversation updated — refresh card', done:''};
         this.fail(labels[result.state] || '');
         if (result.state === 'done') {
           sessionStorage.removeItem(storageKey);
@@ -995,7 +995,6 @@ class Pane {
     const showTopics = split && this.room === 'main';
     for (const button of this.topicButtons || []) button.hidden = !showTopics;
     this.answers.classList.toggle('with-topics', showTopics);
-    if (this.intercomBtn) this.intercomBtn.hidden = split && !this.gk ? target !== 'conductor' : !INTERCOM_READERS.has(target);
     this.navToggleBtn.hidden = !target || inChat;
     if (this.closeBtn) this.closeBtn.hidden = this.gk ? !isGkWorkRoomName(this.gk) : !isPersonalWorkRoom(this.room);
     if (!target) this.setNavMode(false);
@@ -1073,7 +1072,7 @@ class Pane {
     this.frameEl.setAttribute('referrerpolicy', 'no-referrer');
     if (!this.frameEl.src.startsWith(entry.url + '&')) {
       this.frameEl.onload = () => { this.sendView(); this.deck.loadGkSummary(); };
-      this.frameEl.src = `${entry.url}&fontSize=${this.fontSize()}&theme=${gkTheme()}`;
+      this.frameEl.src = `${entry.url}&fontSize=${this.fontSize()}&theme=${resolveThemeName(currentTheme())}`;
     }
         this.syncCommands();
     this.deck.changed();
@@ -1370,7 +1369,7 @@ class Pane {
     const target = this.captureTarget();
     if (!target.room) return;
     const current = this.deck.rooms.find(r => r.name === target.room)?.label || '';
-    const label = prompt(`${roomDisplayName(target.room)} の名前`, current);
+    const label = prompt(`Name for ${roomDisplayName(target.room)}`, current);
     if (label === null) return;
     try {
       await post('api/label', { room: target.room, session_ref: target.sessionRef, label });
@@ -1387,7 +1386,7 @@ class Pane {
       const res = await this.deck.closeGkRoom(session);
       if (!res) return;
       if (!res.ok) {
-        if (this.viewGen === viewGen && this.gk === session) this.fail(res.error || 'ルームを閉じられませんでした');
+        if (this.viewGen === viewGen && this.gk === session) this.fail(res.error || 'Could not close room');
         return;
       }
       if (this.viewGen === viewGen && this.gk === session) this.deck.removePane(this);
@@ -1432,7 +1431,7 @@ class Pane {
       ...d.rooms.filter(r => !r.room)].filter(Boolean);
     section('ROOMS');
     for (const r of order) item(`r:${r.name}`, r.state, roomDisplayName(r.name), roomDetail(r.name, r.label), () => { this.show(r.name); if (!this.showingChat()) this.focus(); });
-    const make = iconButton(ICONS.plus, '新しいルーム', '新しいルーム', 'pick add');
+    const make = iconButton(ICONS.plus, 'New room', 'New room', 'pick add');
     make.onclick = () => { d.setActive(this); d.newRoom(); };
     this.chooser.appendChild(make);
   }
@@ -1481,13 +1480,13 @@ function paceHue(p, e) {
 function usageStatusText(agent) {
   const d = String(agent.detail || '').toLowerCase();
   if (d === 'http-401' || d === 'http-403' || d === 'no-token' || d === 'auth-error' || d === 'token-expired') {
-    return '再認証要';
+    return 'Re-auth needed';
   }
   if (d === 'http-429' || d === 'backoff-active' || d === 'cli-throttle') {
-    return '一時制限中';
+    return 'Rate-limited';
   }
-  if (agent.stale) return '古い情報';
-  return agent.ok ? (agent.detail || '') : '取得失敗';
+  if (agent.stale) return 'Stale';
+  return agent.ok ? (agent.detail || '') : 'Fetch failed';
 }
 
 function renderUsage(data) {
@@ -1542,12 +1541,13 @@ function renderUsage(data) {
       const creditParts = credit ? w.win.slice(7).split(' ') : [];
       const creditName = creditParts.length > 1 ? creditParts[0] : 'credit';
       const resetLabel = credit ? creditParts[creditParts.length - 1] : resetDateTimeText(Number(w.reset) || 0);
-      row.append(el('span', 'l', credit ? creditName : WIN_LABELS[w.win] || w.win), el('span', 'v', `${Math.round(over ? rawPct : pct)}%`), track);
+      row.append(
+        el('span', 'l', credit ? creditName : WIN_LABELS[w.win] || w.win),
+        el('span', 'v', `${Math.round(over ? rawPct : pct)}%`),
+        track,
+        el('span', 'r', resetLabel || ''),
+      );
       box.appendChild(row);
-      if (resetLabel) {
-        const sub = el('div', 'reset-sub', resetLabel);
-        box.appendChild(sub);
-      }
       if (agentCount === 3) thirdLastRow = row;
     }
   }
@@ -1583,6 +1583,17 @@ function buildLocalMetrics(d) {
   return values;
 }
 
+function appendLocalHeader(hdr, workingCount = 0) {
+  hdr.textContent = '';
+  hdr.appendChild(el('b', 'machine-name', 'Local'));
+  if (workingCount > 0) {
+    const pill = el('span', 'working-count', `${workingCount} running`);
+    pill.title = `${workingCount} work room(s) currently running`;
+    hdr.appendChild(pill);
+  }
+  hdr.appendChild(buildLocalMetrics(deck.load));
+}
+
 function renderMachine() {
   const box = document.getElementById('load');
   if (box) box.textContent = '';
@@ -1590,8 +1601,8 @@ function renderMachine() {
   if (loadSec) loadSec.hidden = true;
   const localHdr = document.getElementById('local-machine-hdr');
   if (localHdr) {
-    localHdr.textContent = '';
-    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(deck.load));
+    const workingCount = typeof deck.workingWorkRooms === 'function' ? deck.workingWorkRooms().length : 0;
+    appendLocalHeader(localHdr, workingCount);
   }
 }
 
@@ -1881,12 +1892,12 @@ const deck = {
     source.addEventListener('failure', e => {
       const f = JSON.parse(e.data);
       const p = paneOf(f.room);
-      if (p) p.fail(`画面を取得できません: ${f.error}`);
+      if (p) p.fail(`Cannot capture screen: ${f.error}`);
     });
     source.onerror = () => {
       // The browser's own retry would reuse the claim and take the room back from a live window.
       if (claim) { this.disconnect(); setTimeout(() => this.resubscribe(), 1000); return; }
-      for (const p of this.panes) if (p.room && !p.showingChat()) p.fail('画面を取得できません: 接続が切れました');
+      for (const p of this.panes) if (p.room && !p.showingChat()) p.fail('Cannot capture screen: disconnected');
     };
     this.source = source;
   },
@@ -2059,9 +2070,9 @@ const deck = {
     const mins = Number.isFinite(ts) ? Math.max(0, Math.floor((Date.now() - ts) / 60000)) : 0;
     if (mins >= 60) {
       const h = Math.floor(mins / 60), m = mins % 60;
-      return m ? `${h}時間${m}分` : `${h}時間`;
+      return m ? `${h}h ${m}m` : `${h}h`;
     }
-    return `${mins}分`;
+    return `${mins}m`;
   },
 
   askShortLabel(a) {
@@ -2100,7 +2111,7 @@ const deck = {
       this.updateBadges();
       this.showAskToast(ASK_DECISION_TOASTS[decision], false);
     } catch (err) {
-      this.askError = (err && err.message) || '回答の送信に失敗しました';
+      this.askError = (err && err.message) || 'Failed to send reply';
     } finally {
       this.inFlightAsks.delete(a.id);
       this.renderRemindView();
@@ -2115,7 +2126,7 @@ const deck = {
     const rerender = () => { this.renderRemindView(); };
     const preTarget = a.room || a.from || 'main';
     if (false) {
-      this.askError = `${roomDisplayName(preTarget)} は現在開いていません (room is not open)`;
+      this.askError = `${roomDisplayName(preTarget)} is not open`;
       rerender();
       return;
     }
@@ -2131,7 +2142,7 @@ const deck = {
     try {
       res = await post('api/asks/open', payload);
     } catch (err) {
-      this.askError = (err && err.message) || '質問の送信先を開けませんでした';
+      this.askError = (err && err.message) || 'Could not open target room';
       return;
     } finally {
       this.inFlightAsks.delete(a.id);
@@ -2141,7 +2152,7 @@ const deck = {
     if ((res && res.gk) || isGkRoomName(target)) {
       const g = null;
       if (!g) {
-        this.askError = `${roomDisplayName(target)} は現在開いていません (room is not open)`;
+        this.askError = `${roomDisplayName(target)} is not open`;
         rerender();
         return;
       }
@@ -2162,9 +2173,9 @@ const deck = {
     try {
       res = await post('api/asks/talk', { id: a.id });
       a.talk_opened_at = a.talk_opened_at || new Date().toISOString();
-      this.showAskToast(res && res.delivered ? 'Talk に引き継ぎました' : 'Talk が入力中のため、空いたら確認してください', true);
+      this.showAskToast(res && res.delivered ? 'Handed off to Talk' : 'Talk is busy; check once idle', true);
     } catch (err) {
-      this.askError = (err && err.message) || 'Talk への引き継ぎに失敗しました';
+      this.askError = (err && err.message) || 'Failed to hand off to Talk';
       return;
     } finally {
       this.inFlightAsks.delete(a.id);
@@ -2249,40 +2260,93 @@ const deck = {
     });
   },
 
-  updateBadges() {
-    const activeRooms = this.rooms.filter(r => r.room && r.name !== 'watch').length + (this.gk ? this.gk.length : 0);
+  isOpenAsk(ask) {
+    if (!ask || ask.kind === 'proposal' || ask.kind === 'completion' || ask.kind === 'notice' || ask.next_action === 'none') {
+      return false;
+    }
+    return true;
+  },
+
+  hasLiveAskBacking(ask) {
+    // Keep every open ask visible in Remind even if its work room closed or exited;
+    // server.py routes the answer to conductor when the originating room is gone.
+    return this.isOpenAsk(ask);
+  },
+
+  liveAskRooms() {
+    return new Set(
+      (this.asks || [])
+        .filter(a => this.isOpenAsk(a))
+        .map(a => a.room || a.from)
+        .filter(Boolean),
+    );
+  },
+
+  isRowWorking(name, state, waitingSet = null, askRooms = null) {
+    if (state !== 'working') return false;
+    if (waitingSet && waitingSet.has(name)) return false;
+    if (askRooms && askRooms.has(name)) return false;
+    return true;
+  },
+
+  workingWorkRooms() {
+    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
+    const askRooms = this.liveAskRooms();
+    return (this.rooms || []).filter(r =>
+      r && r.room && isPersonalWorkRoom(r.name) && this.isRowWorking(r.name, r.state, waitingSet, askRooms),
+    );
+  },
+
+  remindSnapshot() {
+    const raw = Array.isArray(this.asks) ? this.asks : [];
+    const asks = raw.filter(a => this.hasLiveAskBacking(a));
+    const proposals = raw.filter(a => a && a.kind === 'proposal');
+    const notices = raw.filter(a => a && (a.kind === 'notice' || a.next_action === 'none'));
+    const waitingRooms = this.waitingRooms();
+    const actionCount = asks.length + waitingRooms.length;
+    const proposalCount = proposals.length;
+    const noticeCount = notices.length;
+    return {
+      asks,
+      waitingRooms,
+      proposals,
+      notices,
+      actionCount,
+      proposalCount,
+      noticeCount,
+      total: actionCount + proposalCount + noticeCount,
+    };
+  },
+
+  updateBadges(snapshot = null) {
+    const workingCount = this.workingWorkRooms().length;
+    const roomTab = document.getElementById('t-room');
+    if (roomTab) {
+      const label = workingCount > 0 ? `Rooms (${workingCount} running)` : 'Rooms';
+      roomTab.title = label;
+      roomTab.setAttribute('aria-label', label);
+    }
     const roomBadge = document.getElementById('room-badge');
     if (roomBadge) {
-      roomBadge.hidden = false;
-      roomBadge.textContent = String(activeRooms);
-      roomBadge.classList.toggle('has-items', false);
+      roomBadge.hidden = true;
+      roomBadge.textContent = '';
     }
-    const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
-    const waitingRooms = this.waitingRooms();
-    const remindCount = remindAsks.length + waitingRooms.length;
+    const snap = snapshot || this.remindSnapshot();
     const remindBadge = document.getElementById('remind-badge');
     if (remindBadge) {
       remindBadge.hidden = false;
-      remindBadge.textContent = String(remindCount);
-      remindBadge.classList.toggle('has-items', remindCount > 0);
-      remindBadge.classList.remove('proposal-only');
+      remindBadge.textContent = String(snap.total);
+      remindBadge.classList.toggle('has-items', snap.actionCount > 0);
+      remindBadge.classList.toggle('proposal-only', snap.actionCount === 0 && snap.proposalCount > 0);
+      remindBadge.classList.toggle('notice-only', snap.actionCount === 0 && snap.proposalCount === 0 && snap.noticeCount > 0);
     }
-    const proposalAsks = this.asks.filter(a => a.kind === 'proposal');
-    const caseItems = (this.cases && Array.isArray(this.cases.sections))
-      ? this.cases.sections.reduce((n, s) => n + (Array.isArray(s.cases) ? s.cases.length : 0), 0)
-      : 0;
-    const threadCount = (this.threadData && Array.isArray(this.threadData.threads)) ? this.threadData.threads.length : 0;
-    const caseCount = proposalAsks.length + caseItems + threadCount;
     const caseBadge = document.getElementById('case-badge');
     if (caseBadge) {
-      caseBadge.hidden = false;
-      caseBadge.textContent = String(caseCount);
-      caseBadge.classList.toggle('proposal-only', caseCount > 0);
+      caseBadge.hidden = true;
     }
     const projBadge = document.getElementById('project-badge');
     if (projBadge) {
-      projBadge.hidden = false;
-      projBadge.textContent = String(this.collectProjects().length);
+      projBadge.hidden = true;
     }
   },
 
@@ -2353,7 +2417,7 @@ const deck = {
     const btn = document.getElementById('side-back-room');
     if (btn) {
       btn.hidden = !this.returnRoom;
-      if (this.returnRoom) btn.title = `元のルーム (${roomDisplayName(this.returnRoom)}) に戻る`;
+      if (this.returnRoom) btn.title = `Back to ${roomDisplayName(this.returnRoom)}`;
     }
   },
 
@@ -2381,7 +2445,7 @@ const deck = {
   collectProjects() {
     const map = new Map();
     const ensure = name => {
-      const key = (name || '').trim() || 'その他';
+      const key = (name || '').trim() || 'Other';
       if (!map.has(key)) map.set(key, { name: key, rooms: [], gk: [], cases: [] });
       return map.get(key);
     };
@@ -2398,7 +2462,7 @@ const deck = {
     for (const r of this.rooms || []) {
       if (!r.room || r.name === 'watch' || r.name === 'main' || r.name === 'conductor') continue;
       const cwdName = r.cwd ? r.cwd.split('/').filter(Boolean).pop() : '';
-      const entry = ensure(r.project || cwdName || 'ローカル作業');
+      const entry = ensure(r.project || cwdName || 'Local work');
       if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
     }
     for (const g of this.gk || []) {
@@ -2416,7 +2480,67 @@ const deck = {
     return 'd';
   },
 
+  async dismissAllByKind(kind) {
+    const label = kind === 'notice' ? 'notices' : 'proposals';
+    const count = (kind === 'notice' ? this.remindSnapshot().noticeCount : this.remindSnapshot().proposalCount);
+    if (!count) return;
+    if (kind === 'proposal') {
+      const ok = await this.confirmAction({
+        title: `Dismiss all ${count} proposal(s)?`,
+        body: 'All open proposal cards will be dismissed from Remind.',
+        okLabel: 'Dismiss all',
+        cancelLabel: 'Cancel',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await post('api/asks/dismiss-all', { kind });
+      this.asks = (this.asks || []).filter(a => (kind === 'notice' ? !(a.kind === 'notice' || a.next_action === 'none') : a.kind !== 'proposal'));
+      this.askToast = { msg: kind === 'notice' ? 'Marked all notices as seen' : `Dismissed all ${label}`, isConsult: false };
+      this._lastRenderSig = '';
+      this.renderRemindView();
+    } catch (err) {
+      this.askError = err?.message || `Failed to clear ${label}`;
+      this.renderRemindView();
+    }
+  },
+
+  buildNoticeCard(a, inFlight) {
+    const busy = inFlight.has(a.id);
+    const card = el('article', 'ask-card ask-item kind-notice' + (busy ? ' is-busy' : ''));
+    card.dataset.kind = 'notice';
+    const meta = el('div', 'ask-meta');
+    const caseWrap = el('span', 'ask-case');
+    caseWrap.append(
+      el('span', 'd'),
+      el('span', 'ask-case-name', (a.case || '').trim() || 'Notice'),
+      el('span', 'kind-pill notice', 'Notice'),
+    );
+    meta.append(caseWrap, el('span', 'ask-wait', this.askWaitShort(a.asked_at)));
+    card.append(meta, el('p', 'ask-q', (a.text || '').trim()));
+    if (a.detail && String(a.detail).trim()) {
+      card.append(el('p', 'ask-detail', String(a.detail).trim()));
+    }
+    const artifact = String(a.artifact || '').trim();
+    if (/^https:\/\//.test(artifact)) {
+      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || 'Open link'} ↗`);
+      link.href = artifact;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      card.append(link);
+    }
+    const actions = el('div', 'ask-actions icon-mode');
+    const seenBtn = iconButton(ICONS.check, 'Mark as seen', 'Mark as seen', 'btn-seen icon-action');
+    seenBtn.disabled = busy;
+    seenBtn.onclick = e => { e.stopPropagation(); return this.decideAsk(a, 'seen'); };
+    actions.append(seenBtn);
+    card.append(actions);
+    return card;
+  },
+
   buildAskCard(a, inFlight) {
+    if (a && (a.kind === 'notice' || a.next_action === 'none')) return this.buildNoticeCard(a, inFlight);
     const busy = inFlight.has(a.id);
     const isProposal = a.kind === 'proposal';
     const card = el('article', 'ask-card ask-item' + (isProposal ? ' kind-proposal' : '') + (busy ? ' is-busy' : ''));
@@ -2426,9 +2550,9 @@ const deck = {
     caseWrap.append(
       el('span', isProposal ? 'd p' : 'd r'),
       el('span', 'ask-case-name', (a.case || '').trim() || 'Ask'),
-      el('span', 'kind-pill ' + (isProposal ? 'proposal' : 'ask'), isProposal ? '次の一手' : '判断待ち'),
+      el('span', 'kind-pill ' + (isProposal ? 'proposal' : 'ask'), isProposal ? 'Next step' : 'Reply needed'),
     );
-        if (isProposal && a.talk_opened_at) caseWrap.append(el('span', 'kind-pill talk', '相談中'));
+    if (isProposal && a.talk_opened_at) caseWrap.append(el('span', 'kind-pill talk', 'In Talk'));
     meta.append(caseWrap, el('span', 'ask-wait', this.askWaitShort(a.asked_at)));
     card.append(meta, el('p', 'ask-q', (a.text || '').trim()));
     if (a.recommend && String(a.recommend).trim()) {
@@ -2439,7 +2563,7 @@ const deck = {
     }
     const artifact = String(a.artifact || '').trim();
     if (isProposal && /^https:\/\//.test(artifact)) {
-      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || '資料を見る'} ↗`);
+      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || 'View artifact'} ↗`);
       link.href = artifact;
       link.target = '_blank';
       link.rel = 'noopener';
@@ -2449,9 +2573,9 @@ const deck = {
     const ifNo = (a.if_no || '').trim();
     if (!isProposal && (ifYes || ifNo)) {
       const prev = el('div', 'ask-previews');
-      for (const [lbl, txt] of [['はい', ifYes || '進めます'], ['いいえ', ifNo || '見送ります']]) {
+      for (const [lbl, txt] of [['Yes', ifYes || 'Proceed'], ['No', ifNo || 'Skip']]) {
         const row = el('div', 'ask-preview-row');
-        row.append(el('strong', '', lbl + '：'), el('span', '', txt));
+        row.append(el('strong', '', lbl + ': '), el('span', '', txt));
         prev.append(row);
       }
       card.append(prev);
@@ -2467,18 +2591,19 @@ const deck = {
     };
     if (isProposal) {
       actions.append(
-        iconAction('btn-yes icon-action', ICONS.play, '推奨案で進める', '推奨案で進める', () => this.decideAsk(a, 'approve_rec')),
-        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Talkで詳しく相談', 'Talkで詳しく相談', () => this.talkAsk(a)),
+        iconAction('btn-yes icon-action', ICONS.play, 'Proceed with recommended', 'Proceed with recommended', () => this.decideAsk(a, 'approve_rec')),
+        iconAction('btn-no icon-action', ICONS.close, 'Dismiss', 'Dismiss', () => this.decideAsk(a, 'dismiss')),
+        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Discuss in Talk', 'Discuss in Talk', () => this.talkAsk(a)),
       );
     } else {
-      const yesShort = String(a.yes_label || a.action_label || (a.irreversible ? '実行' : '')).trim();
+      const yesShort = String(a.yes_label || a.action_label || (a.irreversible ? 'Run' : '')).trim();
       const yesCls = (a.irreversible ? 'btn-danger-yes' : 'btn-yes') + ' icon-action';
-      const yesTitle = yesShort ? `${yesShort}${a.irreversible ? '（取り消し不可）' : ''}` : 'はい';
-      const yesAria = yesShort || 'はい';
+      const yesTitle = yesShort ? `${yesShort}${a.irreversible ? ' (irreversible)' : ''}` : 'Yes';
+      const yesAria = yesShort || 'Yes';
       actions.append(
         iconAction(yesCls, ICONS.check, yesTitle, yesAria, () => this.decideAsk(a, 'yes'), yesShort),
-        iconAction('btn-no icon-action', ICONS.close, 'いいえ', 'いいえ', () => this.decideAsk(a, 'no')),
-        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, '詳しく相談', '詳しく相談', () => this.openAsk(a)),
+        iconAction('btn-no icon-action', ICONS.close, 'No', 'No', () => this.decideAsk(a, 'no')),
+        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Discuss', 'Discuss', () => this.openAsk(a)),
       );
       card.onclick = () => this.openQuestionModal({ kind: 'ask', ask: a });
     }
@@ -2502,20 +2627,18 @@ const deck = {
       toast.id = 'ask-toast';
       view.appendChild(toast);
     }
-    this.updateBadges();
-    const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
-    const waitingRooms = this.waitingRooms();
-    const total = remindAsks.length + waitingRooms.length;
-    if (!total) {
-      view.appendChild(el('div', 'empty', 'いま返事待ちはありません'));
+    const snap = this.remindSnapshot();
+    this.updateBadges(snap);
+    if (!snap.total) {
+      view.appendChild(el('div', 'empty', 'Nothing waiting right now'));
       view.scrollTop = scrolled;
       return;
     }
-    const grp = el('div', 'grp');
-    grp.appendChild(el('span', '', `回答待ち ${total}件`));
-    view.appendChild(grp);
-    if (waitingRooms.length) {
-      for (const r of waitingRooms) {
+    if (snap.actionCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Needs reply (${snap.actionCount})`));
+      view.appendChild(grp);
+      for (const r of snap.waitingRooms) {
         const act = r.pendingAction;
         const isQ = this.isRemindQuestionAction(act);
         const card = el('div', 'remind-card remind-compact');
@@ -2523,10 +2646,10 @@ const deck = {
         const dot = el('span', 'd r');
         const displayName = roomDisplayName(r.name);
         const nameEl = el('span', 'remind-room-name', displayName);
-        const expBtn = iconButton(ICONS.chevronRight, '詳細を展開', '詳細を展開', 'remind-exp');
+        const expBtn = iconButton(ICONS.chevronRight, 'Toggle details', 'Toggle details', 'remind-exp');
         const jumpBtn = isQ
-          ? iconButton(ICONS.chat, 'ルームの入力欄へ', 'ルームの入力欄へ', 'remind-jump')
-          : iconButton(ICONS.term, '端末で開く', '端末で開く', 'remind-jump');
+          ? iconButton(ICONS.chat, 'Open room chat', 'Open room chat', 'remind-jump')
+          : iconButton(ICONS.term, 'Open in terminal', 'Open in terminal', 'remind-jump');
         const detail = el('div', 'remind-detail');
         detail.hidden = true;
         const metaLine = el('div', 'remind-detail-meta');
@@ -2534,10 +2657,10 @@ const deck = {
         const timeText = this.formatRemindTime(act);
         const q = isQ ? (act.questions?.[0] || {}) : null;
         const opts = q && Array.isArray(q.options) ? q.options : [];
-        const isYesNo = opts.length === 2 && /^(yes|はい)$/i.test((opts[0]?.label || '').trim()) && /^(no|いいえ)$/i.test((opts[1]?.label || '').trim());
+        const isYesNo = opts.length === 2 && /^(yes)$/i.test((opts[0]?.label || '').trim()) && /^(no)$/i.test((opts[1]?.label || '').trim());
         const choiceLabel = isQ
-          ? (isYesNo ? 'Yes / No' : `${opts.length}つの選択肢`)
-          : (act?.kind === 'plan_approval' ? 'プラン承認待ち' : (act?.tool ? `承認待ち · ${act.tool}` : '承認待ち'));
+          ? (isYesNo ? 'Yes / No' : `${opts.length} choices`)
+          : (act?.kind === 'plan_approval' ? 'Plan approval' : (act?.tool ? `Approval · ${act.tool}` : 'Approval needed'));
         metaLine.append(el('span', 'remind-detail-name', labelText));
         if (timeText) metaLine.append(el('span', 'remind-detail-time', timeText));
         metaLine.append(el('span', 'remind-detail-kind', choiceLabel));
@@ -2562,10 +2685,38 @@ const deck = {
         };
         view.appendChild(card);
       }
+      if (snap.asks.length) {
+        const stack = el('div', 'ask-stack');
+        for (const a of snap.asks) stack.appendChild(this.buildAskCard(a, inFlight));
+        view.appendChild(stack);
+      }
     }
-    if (remindAsks.length) {
+    if (snap.proposalCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Next steps (${snap.proposalCount})`));
+      if (snap.proposalCount > 1) {
+        const clr = el('button', 'remind-sec-action', 'Dismiss all');
+        clr.type = 'button';
+        clr.onclick = () => this.dismissAllByKind('proposal');
+        grp.appendChild(clr);
+      }
+      view.appendChild(grp);
       const stack = el('div', 'ask-stack');
-      for (const a of remindAsks) stack.appendChild(this.buildAskCard(a, inFlight));
+      for (const a of snap.proposals) stack.appendChild(this.buildAskCard(a, inFlight));
+      view.appendChild(stack);
+    }
+    if (snap.noticeCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Notices (${snap.noticeCount})`));
+      if (snap.noticeCount > 1) {
+        const clr = el('button', 'remind-sec-action', 'Mark all seen');
+        clr.type = 'button';
+        clr.onclick = () => this.dismissAllByKind('notice');
+        grp.appendChild(clr);
+      }
+      view.appendChild(grp);
+      const stack = el('div', 'ask-stack notice-stack');
+      for (const a of snap.notices) stack.appendChild(this.buildNoticeCard(a, inFlight));
       view.appendChild(stack);
     }
     view.scrollTop = scrolled;
@@ -2599,8 +2750,8 @@ const deck = {
       const r = item.room;
       const act = item.action;
       const q = (act.questions || [])[0] || {};
-      metaEl.append(el('span', 'pill-mini pill-proj', 'ローカル'), el('span', '', roomDisplayName(r.name)));
-      titleEl.textContent = q.question || '質問に回答してください';
+      metaEl.append(el('span', 'pill-mini pill-proj', 'Local'), el('span', '', roomDisplayName(r.name)));
+      titleEl.textContent = q.question || 'Please answer the question';
       ctxSec.hidden = true;
       const mdContext = (act.context || act.detail || act.summary || '').trim();
       detSec.hidden = !mdContext;
@@ -2623,7 +2774,7 @@ const deck = {
           this.refresh();
         } catch (err) {
           for (const c of controls) c.disabled = false;
-          const errEl = el('div', 'q-dlg-error muted', err?.message || '応答送信に失敗しました');
+          const errEl = el('div', 'q-dlg-error muted', err?.message || 'Failed to send response');
           choicesEl.appendChild(errEl);
         }
       };
@@ -2637,7 +2788,7 @@ const deck = {
         if (isRec) left.append(svgIcon(ICONS.star, 'q-rec-star'));
         left.append(el('span', '', `${idx + 1}. ${label}${opt.description ? ` — ${opt.description}` : ''}`));
         btn.append(left);
-        if (isRec) btn.append(el('span', 'pill-mini pill-next', '推奨'));
+        if (isRec) btn.append(el('span', 'pill-mini pill-next', 'Recommended'));
         btn.onclick = () => submitRoomReply({ room: r.name, session_ref: r.session_ref, action_id: act.id, choice: String(idx + 1) });
         choicesEl.appendChild(btn);
       });
@@ -2667,12 +2818,12 @@ const deck = {
       const yesBtn = el('button', 'q-choice-btn rec');
       yesBtn.type = 'button';
       const yesLeft = el('span', 'q-choice-main');
-      yesLeft.append(svgIcon(ICONS.star, 'q-rec-star'), el('span', '', `はい${a.if_yes ? ` — ${a.if_yes}` : ''}`));
-      yesBtn.append(yesLeft, el('span', 'pill-mini pill-next', '推奨'));
+      yesLeft.append(svgIcon(ICONS.star, 'q-rec-star'), el('span', '', `Yes${a.if_yes ? ` — ${a.if_yes}` : ''}`));
+      yesBtn.append(yesLeft, el('span', 'pill-mini pill-next', 'Recommended'));
       yesBtn.onclick = () => { close(); this.decideAsk(a, 'yes'); };
       const noBtn = el('button', 'q-choice-btn');
       noBtn.type = 'button';
-      noBtn.append(el('span', '', `いいえ${a.if_no ? ` — ${a.if_no}` : ''}`));
+      noBtn.append(el('span', '', `No${a.if_no ? ` — ${a.if_no}` : ''}`));
       noBtn.onclick = () => { close(); this.decideAsk(a, 'no'); };
       choicesEl.append(yesBtn, noBtn);
       freeSend.onclick = () => {
@@ -2719,7 +2870,7 @@ const deck = {
     pop.id = 'done-popover';
     pop.hidden = true;
     pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', '完了タスク');
+    pop.setAttribute('aria-label', 'Completed tasks');
     pop.onclick = e => e.stopPropagation();
     pop.onmouseenter = () => {
       if (this._doneHoverTimer) { clearTimeout(this._doneHoverTimer); this._doneHoverTimer = null; }
@@ -2783,9 +2934,9 @@ const deck = {
     const pop = this.ensureDonePopover();
     pop.textContent = '';
     const head = el('div', 'done-pop-head');
-    head.appendChild(el('span', 'done-pop-title-hdr', `完了 (${items.length})`));
+    head.appendChild(el('span', 'done-pop-title-hdr', `Completed (${items.length})`));
     const shownItems = items.map(x => ({ ...x }));
-    const ackBtn = iconButton(ICONS.check, '確認済みにする', '確認済みにする', 'icon-btn done-pop-ack');
+    const ackBtn = iconButton(ICONS.check, 'Mark as read', 'Mark as read', 'icon-btn done-pop-ack');
     ackBtn.onclick = e => { e.stopPropagation(); return this.ackCompleted(side, shownItems); };
     head.appendChild(ackBtn);
     pop.appendChild(head);
@@ -2826,8 +2977,8 @@ const deck = {
     const badge = el('button', 'done-badge', label);
     badge.type = 'button';
     badge.dataset.doneSide = side;
-    badge.title = `完了タスク ${items.length} 件`;
-    badge.setAttribute('aria-label', `完了タスク ${items.length} 件`);
+    badge.title = `${items.length} completed task(s)`;
+    badge.setAttribute('aria-label', `${items.length} completed task(s)`);
     badge.onclick = e => {
       e.stopPropagation();
       e.preventDefault();
@@ -2849,12 +3000,35 @@ const deck = {
     return badge;
   },
 
+  _foldedParentsKey: 'roomdeck:foldedParents',
+
+  isParentFolded(parentName) {
+    if (!this._foldedParents) {
+      this._foldedParents = {};
+      try {
+        const saved = JSON.parse(localStorage.getItem(this._foldedParentsKey) || '{}');
+        if (saved && typeof saved === 'object') this._foldedParents = saved;
+      } catch { /* ignore storage errors */ }
+    }
+    if (parentName in this._foldedParents) return Boolean(this._foldedParents[parentName]);
+    // Fold work rooms under conductor by default; keep manual single-room mode expanded by default.
+    return parentName === 'conductor';
+  },
+
+  toggleParentFold(parentName) {
+    const next = !this.isParentFolded(parentName);
+    this._foldedParents[parentName] = next;
+    try { localStorage.setItem(this._foldedParentsKey, JSON.stringify(this._foldedParents)); } catch { /* ignore */ }
+    this._lastRenderSig = '';
+    this.renderRooms();
+  },
+
   renderRoomView(shown, byName) {
     const view = document.getElementById('v-room');
     if (!view) return;
     const scrolled = view.scrollTop;
     view.textContent = '';
-    const askRooms = new Set(this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion').map(a => a.room || a.from));
+    const askRooms = this.liveAskRooms();
     const caseMasterRooms = new Set();
     const caseWaitingRooms = new Set();
     for (const sec of (this.cases && Array.isArray(this.cases.sections)) ? this.cases.sections : []) {
@@ -2865,77 +3039,87 @@ const deck = {
       }
     }
     const classifyRoomGroup = (name, state, noteText, pending = false) => {
-      if (state === 'working') return 'working';
+      if (this.isRowWorking(name, state, pending ? new Set([name]) : null, askRooms)) return 'working';
       if (state === 'approval' || pending || askRooms.has(name) || caseMasterRooms.has(name)) return 'master';
-      if (state === 'waiting' || caseWaitingRooms.has(name) || /返事待ち|返信待ち|待ち/.test(noteText || '')) return 'waiting';
+      if (state === 'waiting' || caseWaitingRooms.has(name)) return 'waiting';
       return 'next';
     };
     const ROOM_GROUPS = [
-      { id: 'master', title: 'マスター待ち', dot: 'd r' },
-      { id: 'working', title: '作業中', dot: 'd g' },
-      { id: 'waiting', title: 'ほかの返事待ち', dot: 'd y' },
-      { id: 'next', title: '次の仕事待ち', dot: 'd' },
+      { id: 'master', title: 'Needs reply', dot: 'd r' },
+      { id: 'working', title: 'Working', dot: 'd g' },
+      { id: 'waiting', title: 'Waiting', dot: 'd y' },
+      { id: 'next', title: 'Idle', dot: 'd' },
     ];
-    // The dot alone carries the state (master 2026-11-14: no headings, no state words); its word is a hover hint.
     const rowButton = (paths, cls, title, action) => {
       const button = iconButton(paths, title, title, `icon-btn ${cls}`);
       button.onclick = e => { e.stopPropagation(); return action(); };
       return button;
     };
-    const makeRoomRow = (name, label, dotCls, stateText, isShown, onClick, isPrivate = true, alertText = '', isWaiting = false) => {
-      const item = el('div', 'item' + (isPrivate ? ' room-row' : '') + (isShown ? ' shown' : ''));
+    const makeRoomRow = (name, label, dotCls, stateText, isShown, onClick, opts = {}) => {
+      const { isPrivate = true, alertText = '', isWaiting = false, isChild = false, isStopped = false } = opts;
+      const item = el('div', 'item'
+        + (isPrivate ? ' room-row' : '')
+        + (isShown ? ' shown' : '')
+        + (isChild ? ' child-room' : '')
+        + (isStopped ? ' is-stopped' : ''));
       const detail = roomDetail(name, label);
-      const labelText = [roomDisplayName(name), detail].filter(Boolean).join('　');
+      const labelText = [roomDisplayName(name), detail].filter(Boolean).join(' ');
       if (name === 'main') item.title = 'Talk';
       const dot = el('span', `${dotCls} status-icon`);
       const rowStatus = dotCls.includes(' r') ? 'approval'
         : dotCls.includes(' y') ? 'waiting'
-        : dotCls.includes(' g') ? (stateText === '作業中' ? 'working' : 'active')
-        : (stateText === '止まっています' ? 'ended' : 'idle');
+        : dotCls.includes(' g') ? (stateText === 'Working' ? 'working' : 'active')
+        : (stateText === 'Stopped' ? 'ended' : 'idle');
       setStatusIcon(dot, rowStatus, stateText);
       item.append(dot, el('span', isPrivate ? 'n head' : 'n', labelText));
-      if (isWaiting) item.append(el('span', 'pill-mini pill-wait', '回答待ち'));
+      if (isWaiting) item.append(el('span', 'pill-mini pill-wait', 'Reply'));
       if (alertText) item.append(el('span', 'alert', alertText));
       if (isShown) {
-        item.appendChild(rowButton(ICONS.close, 'row-hide', `${name} をビューから閉じる`, () => {
+        item.appendChild(rowButton(ICONS.close, 'row-hide', `Hide ${name} pane`, () => {
           const pane = this.panes.find(p => (isPrivate ? p.room : p.gk) === name);
           if (pane) this.removePane(pane);
         }));
       }
-      if (isPrivate ? isPersonalWorkRoom(name) : isGkWorkRoomName(name)) {
-        const button = rowButton(ICONS.power, 'row-close', `${name} をルームごと閉じる`, async () => {
+      if (isPrivate && isPersonalWorkRoom(name)) {
+        const button = rowButton(ICONS.power, 'row-close', `Close ${name}`, async () => {
           try {
-            if (isPrivate) await this.closePersonalRoom(name, byName[name].session_ref);
-            else {
-              const res = await this.closeGkRoom(name);
-              if (res && !res.ok) alert(res.error || 'ルームを閉じられませんでした');
-            }
+            await this.closePersonalRoom(name, byName[name].session_ref);
           } catch (err) { alert(err.message); }
         });
-        button.disabled = isPrivate && !byName[name]?.session_ref;
+        button.disabled = !byName[name]?.session_ref;
         item.appendChild(button);
       }
       item.onclick = onClick;
       return item;
     };
-    const appendGroupedRooms = (items, metaOf, buildRow) => {
+    const orderRooms = (items, metaOf) => {
       const grouped = { master: [], working: [], waiting: [], next: [] };
       for (const item of items) {
         const meta = metaOf(item);
         const hint = this.conductor ? '' : meta.note;
         const gid = classifyRoomGroup(meta.name, meta.state, hint, Boolean(meta.pending));
-        grouped[gid].push({ item, note: meta.note });
+        grouped[gid].push({ item, note: meta.note, grpId: gid });
       }
-      for (const grp of ROOM_GROUPS) {
-        for (const entry of grouped[grp.id]) view.appendChild(buildRow(entry, grp));
-      }
+      return ROOM_GROUPS.flatMap(grp => grouped[grp.id].map(entry => ({ entry, grp })));
     };
     const renderedDoneBadges = {};
+    const workingCount = this.workingWorkRooms().length;
     const localHdr = el('div', 'grp machine-hdr local-hdr');
     localHdr.id = 'local-machine-hdr';
-    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(this.load));
+    appendLocalHeader(localHdr, workingCount);
     view.appendChild(localHdr);
+
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
+    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
+    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
+    const orderedWork = orderRooms(
+      workRooms,
+      r => ({ name: r.name, state: r.state, pending: waitingSet.has(r.name), note: r.label || (!this.conductor && r.summary) || '' }),
+    );
+    const parentRole = this.conductor ? 'conductor' : 'main';
+    const isFolded = workRooms.length > 0 && this.isParentFolded(parentRole);
+    const attentionChildren = orderedWork.filter(({ entry, grp }) => grp.id === 'master' || entry.item.state === 'approval' || waitingSet.has(entry.item.name));
+
     for (const role of residents) {
       const fixed = byName[role];
       const isMain = role === 'main';
@@ -2943,12 +3127,37 @@ const deck = {
         fixed.name,
         fixed.label || (!this.conductor && fixed.summary) || '',
         isMain ? 'd g' : 'd',
-        role === 'conductor' ? '指揮' : isMain ? (this.conductor ? '会話' : '指揮') : '見張り',
+        role === 'conductor' ? 'Conductor' : isMain ? (this.conductor ? 'Talk' : 'Active') : 'Watch',
         shown.has(fixed.name),
         () => this.openRoom(fixed.name, this.menuTargetPane()),
-      ) : makeRoomRow(role, '起動', 'd', '止まっています', false, () => this.openFixed(role));
+      ) : makeRoomRow(role, 'Start', 'd', 'Stopped', false, () => this.confirmOpenRoom(role), { isStopped: true });
+      if (role === parentRole && workRooms.length > 0) {
+        if (isFolded && attentionChildren.length > 0) {
+          const look = el('button', 'fold-look');
+          look.type = 'button';
+          look.title = `${attentionChildren.length} work room(s) need attention`;
+          look.setAttribute('aria-label', `${attentionChildren.length} work room(s) need attention`);
+          look.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.alert}</svg><span>${attentionChildren.length}</span>`;
+          look.onclick = e => {
+            e.stopPropagation();
+            this.openRoom(attentionChildren[0].entry.item.name, this.menuTargetPane());
+          };
+          row.insertBefore(look, row.querySelector('.row-hide'));
+        }
+        const toggle = el('button', 'fold-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', isFolded ? 'false' : 'true');
+        toggle.title = isFolded ? `Show ${workRooms.length} work room(s)` : `Fold ${workRooms.length} work room(s)`;
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.rooms}</svg><span>${workRooms.length}</span>`;
+        toggle.onclick = e => {
+          e.stopPropagation();
+          this.toggleParentFold(parentRole);
+        };
+        row.insertBefore(toggle, row.querySelector('.row-hide'));
+      }
       if (isMain) {
-        row.appendChild(rowButton(ICONS.plus, 'grp-add', '個人用の新しい作業ルームを開く', () => this.newRoom(null, true)));
+        row.appendChild(rowButton(ICONS.plus, 'grp-add', 'Open new work room', () => this.newRoom(null, true)));
       } else if (role === 'conductor') {
         const badge = this.makeDoneBadge('conductor');
         if (badge) {
@@ -2957,24 +3166,27 @@ const deck = {
         }
       }
       view.appendChild(row);
+      if (role === parentRole) {
+        const visibleChildren = isFolded
+          ? orderedWork.filter(({ entry }) => this.isRowWorking(entry.item.name, entry.item.state, waitingSet, askRooms))
+          : orderedWork;
+        for (const { entry: { item: r, note }, grp } of visibleChildren) {
+          view.appendChild(makeRoomRow(
+            r.name,
+            note,
+            grp.dot,
+            grp.title,
+            shown.has(r.name),
+            () => this.openRoom(r.name, this.menuTargetPane()),
+            {
+              isPrivate: true,
+              isChild: this.conductor,
+              isWaiting: grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name),
+            },
+          ));
+        }
+      }
     }
-    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
-    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
-    appendGroupedRooms(
-      workRooms,
-      r => ({ name: r.name, state: r.state, pending: waitingSet.has(r.name), note: r.label || (!this.conductor && r.summary) || '' }),
-      ({ item: r, note }, grp) => makeRoomRow(
-        r.name,
-        note,
-        grp.dot,
-        grp.title,
-        shown.has(r.name),
-        () => this.openRoom(r.name, this.menuTargetPane()),
-        true,
-        '',
-        grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name),
-      ),
-    );
     view.scrollTop = scrolled;
     if (this.donePopover) {
       const nextAnchor = renderedDoneBadges[this.donePopover.side];
@@ -3047,7 +3259,7 @@ const deck = {
       let badgeText = STATE_BADGE_TEXT[state] || '';
       let badgeCls = STATE_BADGE_CLASS[state] || '';
       if (activeAction) {
-        badgeText = activeAction.kind === 'question' ? '質問待ち' : '承認待ち';
+        badgeText = activeAction.kind === 'question' ? 'Question pending' : 'Approval needed';
         badgeCls = 'is-approval';
       }
       if (dotState && !p.isMenuPane) {
@@ -3080,9 +3292,8 @@ const deck = {
 
 
   formatDateJp(due) {
-    if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return '未設定';
-    const [y, m, d] = due.split('-').map(Number);
-    return `${y}年${m}月${d}日`;
+    if (!due || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return 'Unset';
+    return due;
   },
 
 
@@ -3100,8 +3311,8 @@ const deck = {
     if (!exited) {
       const target = cliLabel ? `${name} (${cliLabel})` : name;
       const msg = pane?.chat?.openTurn
-        ? `${target} は作業中です。引き継ぎなしで強制終了しますか？`
-        : `${target} を閉じますか？会話はここで終了します。`;
+        ? `${target} is currently working. Close it without a handover?`
+        : `Close ${target}? This ends the session.`;
       if (!confirm(msg)) return;
     }
     await post('api/close', { room: name, session_ref: sessionRef, id: this.roomId(name) });
@@ -3113,6 +3324,55 @@ const deck = {
 
 
 
+
+  confirmAction({ title, body, okLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
+    const dlg = document.getElementById('confirm-dialog');
+    const titleEl = document.getElementById('confirm-dlg-title');
+    const bodyEl = document.getElementById('confirm-dlg-body');
+    const okBtn = document.getElementById('confirm-dlg-ok');
+    const cancelBtn = document.getElementById('confirm-dlg-cancel');
+    if (!dlg || !titleEl || !bodyEl || !okBtn || !cancelBtn || typeof dlg.showModal !== 'function') {
+      return Promise.resolve(typeof confirm === 'function' ? confirm(`${title}\n${body}`) : true);
+    }
+    titleEl.textContent = title || 'Confirm';
+    bodyEl.textContent = body || '';
+    okBtn.textContent = okLabel;
+    cancelBtn.textContent = cancelLabel;
+    okBtn.className = danger ? 'danger' : 'primary';
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = answer => {
+        if (settled) return;
+        settled = true;
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        dlg.removeEventListener('close', onClose);
+        dlg.removeEventListener('cancel', onCancel);
+        if (dlg.open) dlg.close();
+        resolve(answer);
+      };
+      const onClose = () => finish(false);
+      const onCancel = ev => { ev?.preventDefault?.(); finish(false); };
+      okBtn.onclick = () => finish(true);
+      cancelBtn.onclick = () => finish(false);
+      dlg.addEventListener('close', onClose);
+      dlg.addEventListener('cancel', onCancel);
+      if (!dlg.open) dlg.showModal();
+    });
+  },
+
+  async confirmOpenRoom(role) {
+    const label = roomDisplayName(role);
+    const ok = await this.confirmAction({
+      title: `Start ${label}?`,
+      body: `${label} is not running yet. Start this room now?`,
+      okLabel: 'Start',
+      cancelLabel: 'Cancel',
+    });
+    if (!ok) return false;
+    await this.openFixed(role);
+    return true;
+  },
 
   async openFixed(role) {
     if (role === 'main') return this.newRoom(null, false, 'main');
@@ -3144,11 +3404,11 @@ const deck = {
       if (!permSel || !permLabel) return;
       const c = clientSel.value || '';
       const opts = c.startsWith('claude')
-        ? [['', '既定 (default)'], ['acceptEdits', '編集を自動許可 (acceptEdits)'], ['plan', 'プランのみ (plan)'], ['auto', '自動 (auto)'], ['bypassPermissions', '全許可 (bypassPermissions)'], ['dontAsk', '確認しない (dontAsk)']]
+        ? [['', 'Default'], ['acceptEdits', 'Auto-approve edits (acceptEdits)'], ['plan', 'Plan only (plan)'], ['auto', 'Auto (auto)'], ['bypassPermissions', 'Allow all (bypassPermissions)'], ['dontAsk', 'Do not ask (dontAsk)']]
         : c.startsWith('codex')
-          ? [['', '既定 (default)'], ['workspace-write', 'ワークスペース書込 (workspace-write)'], ['read-only', '読み取り専用 (read-only)'], ['danger-full-access', 'フルアクセス (danger-full-access)']]
+          ? [['', 'Default'], ['workspace-write', 'Workspace write (workspace-write)'], ['read-only', 'Read-only (read-only)'], ['danger-full-access', 'Full access (danger-full-access)']]
           : c.startsWith('agy')
-            ? [['', '既定 (default)'], ['auto', '自動 (auto)'], ['accept-edits', '編集を自動許可 (accept-edits)'], ['plan', 'プランのみ (plan)']]
+            ? [['', 'Default'], ['auto', 'Auto (auto)'], ['accept-edits', 'Auto-approve edits (accept-edits)'], ['plan', 'Plan only (plan)']]
             : [];
       permLabel.hidden = Boolean(role) || !opts.length;
       permSel.textContent = '';
@@ -3165,7 +3425,7 @@ const deck = {
     const recent = store.get('recentDirs', []);
     dirSel.textContent = '';
     for (const d of [this.home, ...recent.filter(d => d !== this.home)]) { const o = el('option', '', d); o.value = d; dirSel.appendChild(o); }
-    const other = el('option', '', 'ほかの場所を選ぶ…');
+    const other = el('option', '', 'Choose another folder…');
     other.value = '';
     dirSel.appendChild(other);
     dirSel.value = this.home;
@@ -3225,7 +3485,7 @@ const deck = {
     dirSel.value = data.path;
     const list = document.getElementById('dir-list');
     list.textContent = '';
-    if (data.parent) { const up = el('button', '', '← 上へ'); up.type = 'button'; up.onclick = () => this.browseDirs(data.parent); list.appendChild(up); }
+    if (data.parent) { const up = el('button', '', '← Up'); up.type = 'button'; up.onclick = () => this.browseDirs(data.parent); list.appendChild(up); }
     for (const name of data.dirs) {
       const b = el('button', '', `${name}/`);
       b.type = 'button';
@@ -3299,7 +3559,7 @@ const deck = {
       if (modeAllToggle) modeAllToggle.classList.toggle('is-term', !anyChat);
       if (!chatAllBtn) return;
       chatAllBtn.hidden = true;
-      const label = anyChat ? '全ルームを文字画面に切り替え' : '全ルームをチャット画面に切り替え';
+      const label = anyChat ? 'Switch all rooms to terminal view' : 'Switch all rooms to chat view';
       chatAllBtn.title = label;
       chatAllBtn.setAttribute('aria-label', label);
     };
@@ -3337,8 +3597,8 @@ const deck = {
         const on = store.get('sound', true);
         const bell = '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
         const slash = on ? '' : '<line x1="3" y1="3" x2="21" y2="21"/>';
-        soundBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${bell}${slash}</svg>`;
-        const label = on ? '通知音 ON' : '通知音 OFF';
+        soundBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${bell}${slash}</svg>`;
+        const label = on ? 'Attention sound ON' : 'Attention sound OFF';
         soundBtn.title = label;
         soundBtn.setAttribute('aria-label', label);
       };
@@ -3364,6 +3624,17 @@ const deck = {
       pick.value = currentTheme();
       for (const p of this.panes) if (p.gk) p.sendView();
     });
+    if (typeof document.addEventListener === 'function') {
+      const clearPress = () => {
+        for (const btn of document.querySelectorAll('.is-pressing')) btn.classList.remove('is-pressing');
+      };
+      document.addEventListener('pointerdown', ev => {
+        const btn = ev.target?.closest?.('.tab button, .answers .icon-btn, .answers .topic-action, .answers .outer-foot-btn, .side-back-room, .side-tasks-link, #v-room .icon-btn, #v-room .fold-toggle, #v-room .fold-look');
+        if (btn && !btn.disabled) btn.classList.add('is-pressing');
+      }, { passive: true });
+      document.addEventListener('pointerup', clearPress, { passive: true });
+      document.addEventListener('pointercancel', clearPress, { passive: true });
+    }
   },
 
   bindSideResizer() {

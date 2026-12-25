@@ -4,11 +4,13 @@ Read-only. Input still goes through tmux (/api/text, /api/submit); nothing here 
 """
 
 from collections import deque
+import copy
 from html import escape as _html_escape
 from html.parser import HTMLParser
 import json
 import os
 import re
+import sqlite3
 import stat
 import threading
 import time
@@ -225,6 +227,67 @@ _AGY_BIND_CACHE: dict[str, tuple[int, str, Path, float, float]] = {}
 _AGY_BIND_CACHE_TTL = 60.0
 
 
+def _subagent_conversations(convs, home):
+    """Return the subset of convs that are subagent conversations."""
+    conv_list = [c for c in convs if c]
+    if not conv_list:
+        return set()
+    subagents = set()
+    known_in_db = set()
+    db_path = home / "conversation_summaries.db"
+    if db_path.is_file():
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+            placeholders = ",".join("?" for _ in conv_list)
+            for row in conn.execute(
+                f"SELECT conversation_id, parent_conversation_id, nesting_depth "
+                f"FROM conversation_summaries WHERE conversation_id IN ({placeholders})",
+                conv_list,
+            ):
+                cid, parent_id, depth = row[0], row[1], row[2]
+                known_in_db.add(cid)
+                if (isinstance(parent_id, str) and parent_id.strip()) or (isinstance(depth, int) and depth > 0):
+                    subagents.add(cid)
+            try:
+                for row in conn.execute(
+                    f"SELECT conversation_id, parent_id "
+                    f"FROM conversation_parents WHERE conversation_id IN ({placeholders})",
+                    conv_list,
+                ):
+                    cid, parent_id = row[0], row[1]
+                    known_in_db.add(cid)
+                    if isinstance(parent_id, str) and parent_id.strip():
+                        subagents.add(cid)
+            except sqlite3.OperationalError:
+                pass
+        except (sqlite3.Error, OSError):
+            pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+    for cid in conv_list:
+        if cid in known_in_db or cid in subagents:
+            continue
+        tpath = transcript_path(cid)
+        if not tpath.is_file():
+            continue
+        try:
+            with tpath.open("r", encoding="utf-8", errors="replace") as fh:
+                first_line = fh.readline().strip()
+            if not first_line:
+                continue
+            step = json.loads(first_line)
+            if isinstance(step, dict) and step.get("type") == "SYSTEM_MESSAGE":
+                subagents.add(cid)
+        except (OSError, ValueError):
+            pass
+    return subagents
+
+
 def bind_info(session, *, pid=None, cwd=None):
     """The CLI conversation/session this room is in right now, or None."""
     sess = hooks.read_session(session)
@@ -247,10 +310,16 @@ def bind_info(session, *, pid=None, cwd=None):
     if not pid:
         return None
     now = time.time()
+    home = agy_home()
     cached = _AGY_BIND_CACHE.get(session)
     if cached:
         c_pid, c_conv, c_path, c_mtime, c_at = cached
-        if c_pid == pid and now - c_at < _AGY_BIND_CACHE_TTL and os.path.exists(f"/proc/{pid}"):
+        if (
+            c_pid == pid
+            and now - c_at < _AGY_BIND_CACHE_TTL
+            and os.path.exists(f"/proc/{pid}")
+            and c_conv not in _subagent_conversations([c_conv], home)
+        ):
             try:
                 if c_path.is_file() and c_path.stat().st_mtime >= c_mtime:
                     return {"cli": "agy", "conv": c_conv, "path": c_path}
@@ -258,19 +327,22 @@ def bind_info(session, *, pid=None, cwd=None):
                 pass
         _AGY_BIND_CACHE.pop(session, None)
     pids = descendants(pid)
-    open_convs = open_conversations(pids, agy_home())
-    existing_convs = [c for c in open_convs if transcript_path(c).is_file()]
-    if existing_convs:
-        conv = max(existing_convs, key=lambda c: transcript_path(c).stat().st_mtime)
-        tpath = transcript_path(conv)
-        if os.path.exists(f"/proc/{pid}"):
-            try:
-                _AGY_BIND_CACHE[session] = (pid, conv, tpath, tpath.stat().st_mtime, now)
-            except OSError:
-                pass
-        return {"cli": "agy", "conv": conv, "path": tpath}
+    open_convs = open_conversations(pids, home)
     if open_convs:
-        conv = sorted(open_convs)[0]
+        subagents = _subagent_conversations(open_convs, home)
+        primary_convs = [c for c in open_convs if c not in subagents]
+        candidates = primary_convs if primary_convs else list(open_convs)
+        existing_convs = [c for c in candidates if transcript_path(c).is_file()]
+        if existing_convs:
+            conv = max(existing_convs, key=lambda c: transcript_path(c).stat().st_mtime)
+            tpath = transcript_path(conv)
+            if os.path.exists(f"/proc/{pid}"):
+                try:
+                    _AGY_BIND_CACHE[session] = (pid, conv, tpath, tpath.stat().st_mtime, now)
+                except OSError:
+                    pass
+            return {"cli": "agy", "conv": conv, "path": tpath}
+        conv = sorted(candidates)[0]
         return {"cli": "agy", "conv": conv, "path": transcript_path(conv)}
     return _bind_claude(pids, cwd) or _bind_codex(pids, cwd)
 
@@ -300,6 +372,14 @@ class Tail:
         self.offset = 0
         self.last_assistant_text = ""
         self.backlog = deque(maxlen=BACKLOG)
+
+    def clone(self):
+        dup = Tail(self.conv, cli=self.cli, path=self.path)
+        dup.parser = copy.deepcopy(self.parser)
+        dup.offset = self.offset
+        dup.last_assistant_text = self.last_assistant_text
+        dup.backlog = deque(self.backlog, maxlen=BACKLOG)
+        return dup
 
     @property
     def open_turn(self):
@@ -379,7 +459,7 @@ _TAIL_LOCK = threading.Lock()
 
 
 def get_cached_tail(conv, cli="agy", path=None):
-    """Return a shared Tail instance and its recent backlog without re-parsing from byte 0."""
+    """Return an isolated Tail snapshot and its recent backlog without re-parsing from byte 0."""
     target_path = Path(path) if path else transcript_path(conv)
     cache_key = str(target_path)
     with _TAIL_LOCK:
@@ -413,7 +493,7 @@ def get_cached_tail(conv, cli="agy", path=None):
                 _STATUS_CACHE.pop(next(iter(_STATUS_CACHE)))
         except OSError:
             pass
-        return tail, list(tail.backlog)[-BACKLOG:]
+        return tail.clone(), list(tail.backlog)[-BACKLOG:]
 
 
 def room_status(session, *, pid=None, cwd=None):

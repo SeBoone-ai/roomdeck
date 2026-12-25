@@ -61,6 +61,8 @@ class Parser:
                 return [dict(base, kind="picker_done", seq=self.picker_seq)]
         if record.get("isMeta"):
             return []
+        if kind == "user" and (record.get("isCompactSummary") or record.get("isVisibleInTranscriptOnly")):
+            return []
         if kind in ("queue-operation", "queued_command"):
             op = record.get("operation")
             if kind == "queued_command" or op == "enqueue":
@@ -105,7 +107,7 @@ class Parser:
             self.pending_asks.clear()
             self.pending_action = None
             self.last_assistant_text = ""
-            events.append(dict(base, kind="status", status="interrupted", text="中断しました"))
+            events.append(dict(base, kind="status", status="interrupted", text="Interrupted"))
             return events
         bash_in = BASH_INPUT_RE.match(raw_text)
         if bash_in:
@@ -224,8 +226,22 @@ class Parser:
             self.open_turn = False
             self.pending_action = None
             return []
-        if subtype in ("compact_boundary", "compacting"):
+        if subtype == "compact_boundary":
+            meta = record.get("compactMetadata")
+            trigger = meta.get("trigger") if isinstance(meta, dict) else ""
+            if trigger == "auto" and self.open_turn:
+                return [dict(base, kind="status", status="compacted")]
+            self.open_turn = False
+            self.pending_action = None
             return [dict(base, kind="status", status="compacted")]
+        if subtype == "compacting":
+            self.open_turn = False
+            self.pending_action = None
+            return [dict(base, kind="status", status="compacted")]
+        if subtype == "informational" and record.get("tag") == "compacted_while_away":
+            self.open_turn = False
+            self.pending_action = None
+            return []
         if subtype == "api_error":
             text = clip(str(record.get("content") or record.get("error") or ""), RESULT_MAX)[0]
             self.open_turn = False

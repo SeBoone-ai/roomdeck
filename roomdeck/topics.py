@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 import time
 import uuid
 
-from . import ask_store, room
+from . import ask_store, conductor_notices, room
 
 FIELDS = {"pass": ("WHY", "CTX", "OUT", "DONE"), "pend": ("TITLE", "CTX", "MILESTONE", "NEXT")}
 SECTIONS = ("Active", "Waiting", "Pending")
@@ -239,12 +239,17 @@ def route(key, output, owner, after=None, **meta):
         if after and after not in jobs:
             raise ValueError(f"missing prior task: {after}")
         if key in jobs and jobs[key].get("room") != owner:
-            raise ValueError("task already routed")
+            prev = jobs[key]
+            if not (isinstance(prev, dict) and (prev.get("released") or prev.get("state") == "hold")):
+                raise ValueError("task already routed")
         for other_key, job in jobs.items():
             if other_key != key and job.get("room") == owner and not job.get("released"):
                 raise ValueError("room already assigned")
         entry = {"output": output, "room": owner, "after": after,
                  "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        prev = jobs.get(key)
+        if isinstance(prev, dict) and prev.get("handover_path"):
+            entry["prior_handover_path"] = prev["handover_path"]
         for mk, mv in meta.items():
             if mv is not None:
                 entry[mk] = mv
@@ -252,6 +257,23 @@ def route(key, output, owner, after=None, **meta):
         atomic(path, json.dumps(jobs, ensure_ascii=False))
     refresh_card()
     return key, owner
+
+
+def hold_job(key, handover_path, ts=None):
+    """Mark an active job as held (sleeping) with its handover path under the traffic lock."""
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts if ts is not None else time.time()))
+    with locked("traffic"):
+        path = folder() / "traffic"
+        jobs = read_json(path, {})
+        if not isinstance(jobs, dict) or key not in jobs or not isinstance(jobs[key], dict):
+            return False
+        jobs[key]["state"] = "hold"
+        jobs[key]["released"] = stamp
+        jobs[key]["handover_path"] = str(handover_path)
+        jobs[key]["held_at"] = stamp
+        atomic(path, json.dumps(jobs, ensure_ascii=False))
+    refresh_card()
+    return True
 
 
 def release(target_room, key):
@@ -271,7 +293,16 @@ def refresh_card():
         active_lines = []
         seen_tasks = set()
         for jtask, job in jobs.items():
-            if not isinstance(job, dict) or job.get("released"):
+            if not isinstance(job, dict):
+                continue
+            if job.get("state") == "hold":
+                seen_tasks.add(jtask)
+                jlabel = str(job.get("label") or job.get("output") or jtask).strip()
+                hpath = str(job.get("handover_path") or "").strip()
+                suffix = f" handover={hpath}" if hpath else ""
+                active_lines.append(f"hold {jlabel} ({jtask}){suffix}")
+                continue
+            if job.get("released"):
                 continue
             jroom = str(job.get("room") or "queued").strip()
             seen_tasks.add(jtask)
@@ -291,7 +322,7 @@ def refresh_card():
         asks = ask_store.read_raw_asks()
         ask_lines = []
         for a in asks:
-            if not isinstance(a, dict) or ask_store.kind_of(a) == "proposal":
+            if not isinstance(a, dict) or ask_store.kind_of(a) in ("proposal", "notice"):
                 continue
             aid = a.get("id", "?")
             case_name = str(a.get("case") or a.get("room") or "?").strip()
@@ -302,13 +333,16 @@ def refresh_card():
 
 
 def save_proposal(report_id, source_path, *, submit=True):
-    """Store a done report's next-step proposal and optionally queue it into Remind."""
+    """Store a done report's next-step proposal or notice and optionally queue it into Remind."""
     if not PROPOSAL_KEY_RE.fullmatch(report_id or ""):
         raise ValueError("invalid report id")
     data = json.loads(Path(source_path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not str(data.get("conclusion") or "").strip():
         raise ValueError("proposal JSON requires non-empty conclusion")
-    if not str(data.get("recommend_title") or "").strip() or not str(data.get("recommend_brief") or "").strip():
+    is_notice = str(data.get("next_action") or "").strip().lower() == "none"
+    if not is_notice and (
+        not str(data.get("recommend_title") or "").strip() or not str(data.get("recommend_brief") or "").strip()
+    ):
         raise ValueError("proposal JSON requires recommend_title and recommend_brief")
     out_dir = folder() / "proposals"
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -317,19 +351,25 @@ def save_proposal(report_id, source_path, *, submit=True):
     if submit:
         entry = {
             "text": str(data["conclusion"]).strip(),
-            "recommend": str(data["recommend_title"]).strip(),
-            "recommend_brief": str(data["recommend_brief"]).strip(),
             "case": str(data.get("case") or report_id).strip(),
             "from": str(data.get("from") or "conductor").strip(),
             "room": str(data.get("room") or "conductor").strip(),
             "source_task_id": report_id,
             "dedup_key": str(data.get("dedup_key") or report_id).strip(),
         }
-        for key in ("detail", "artifact", "artifact_label", "alt_label"):
+        for key in ("detail", "artifact", "artifact_label"):
             val = str(data.get(key) or "").strip()
             if val:
                 entry[key] = val
-        ask_store.submit_proposal(entry)
+        if is_notice:
+            ask_store.submit_notice(entry)
+        else:
+            entry["recommend"] = str(data["recommend_title"]).strip()
+            entry["recommend_brief"] = str(data["recommend_brief"]).strip()
+            alt = str(data.get("alt_label") or "").strip()
+            if alt:
+                entry["alt_label"] = alt
+            ask_store.submit_proposal(entry)
 
 
 def save_no_proposal_reason(report_id, reason, summary=""):
@@ -362,8 +402,13 @@ def record_report(source_room, kind, key, summary):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     atomic(reports_dir / f"{key}-{kind}.json", json.dumps(entry, ensure_ascii=False, indent=2))
-    line = f"[{source_room}->conductor] {kind} {key} {summary}".strip()
-    _deliver_line("conductor", line)
+    conductor_notices.enqueue_or_deliver(
+        source_room,
+        kind,
+        key,
+        summary,
+        deliver_fn=lambda line: _deliver_line("conductor", line),
+    )
     return entry
 
 
@@ -387,9 +432,10 @@ def tickets():
 
 
 def overview():
-    """Return a snapshot of active jobs, open tickets, reports, asks, and rooms."""
+    """Return a snapshot of active jobs, held jobs, open tickets, reports, asks, and rooms."""
     jobs = read_json(folder() / "traffic", {})
     active_jobs = {k: v for k, v in jobs.items() if isinstance(v, dict) and not v.get("released")}
+    held_jobs = {k: v for k, v in jobs.items() if isinstance(v, dict) and v.get("state") == "hold"}
     reports = []
     reports_dir = folder() / "reports"
     if reports_dir.is_dir():
@@ -399,8 +445,9 @@ def overview():
                 reports.append(data)
     reports.sort(key=lambda r: r.get("ts", ""))
     raw_asks = [ask_store.normalize(a) for a in ask_store.read_raw_asks() if isinstance(a, dict)]
-    asks = [a for a in raw_asks if a.get("kind") != "proposal"]
+    asks = [a for a in raw_asks if a.get("kind") == "ask"]
     proposals = [a for a in raw_asks if a.get("kind") == "proposal"]
+    notices = [a for a in raw_asks if a.get("kind") == "notice"]
     try:
         open_rooms = [r for r in room.sessions() if r.get("room")]
     except (OSError, room.RoomError):
@@ -409,10 +456,12 @@ def overview():
     return {
         "card": {"active": active, "waiting": waiting, "pending": pending},
         "active_jobs": active_jobs,
+        "held_jobs": held_jobs,
         "open_tickets": [t for t in tickets() if t.get("state") in ("receipt", "ready")],
         "reports": reports,
         "asks": asks,
         "proposals": proposals,
+        "notices": notices,
         "rooms": [{"name": r["name"], "label": r.get("label", ""), "cwd": r.get("cwd", "")} for r in open_rooms],
     }
 
@@ -428,7 +477,7 @@ def _format_overview(data):
     else:
         lines.append("none")
     lines.append("\n## Remind")
-    lines.append(f"asks={len(data['asks'])} proposals={len(data['proposals'])}")
+    lines.append(f"asks={len(data['asks'])} proposals={len(data['proposals'])} notices={len(data.get('notices', []))}")
     lines.append("\n## Reports")
     if data["reports"]:
         for rep in data["reports"][-10:]:

@@ -74,7 +74,7 @@ function chatDiv(cls, text) {
   return d;
 }
 
-function createThinkingIndicator({ extraClass = '', text = '考え中' } = {}) {
+function createThinkingIndicator({ extraClass = '', text = 'Thinking' } = {}) {
   const el = chatDiv(extraClass ? `chat-thinking-indicator ${extraClass}` : 'chat-thinking-indicator');
   el.setAttribute('aria-live', 'polite');
   el.dataset.status = 'thinking';
@@ -150,7 +150,7 @@ function chatText(node, text) {
         btn.type = 'button';
         btn.className = 'file-url-link';
         btn.dataset.fileUrl = tok.value;
-        btn.title = `${tok.value} を表示`;
+        btn.title = `Open ${tok.value}`;
         btn.textContent = tok.value;
         node.append(btn);
       } else {
@@ -166,7 +166,7 @@ function chatText(node, text) {
       btn.type = 'button';
       btn.className = 'doc-link';
       btn.dataset.docPath = tok.value;
-      btn.title = `${tok.value} を表示`;
+      btn.title = `Open ${tok.value}`;
       btn.textContent = tok.value;
       node.append(btn);
     }
@@ -243,8 +243,8 @@ function makeDraftBox(codeText) {
   const head = chatDiv('chat-draft-head');
   const label = document.createElement('span');
   label.className = 'lang';
-  label.textContent = '下書き';
-  const copyBtn = chatButton('copy', '下書きをコピー', 'cb chat-code-copy');
+  label.textContent = 'Draft';
+  const copyBtn = chatButton('copy', 'Copy draft', 'cb chat-code-copy');
   copyBtn.dataset.code = codeText;
   head.append(label, copyBtn);
   const body = chatDiv('chat-draft-body');
@@ -270,7 +270,7 @@ function makeCodeBlock(lang, codeText) {
     if (add || del) head.append(makeDiffBadge(add, del));
   }
 
-  const copyBtn = chatButton('copy', 'コードをコピー', 'cb chat-code-copy');
+  const copyBtn = chatButton('copy', 'Copy code', 'cb chat-code-copy');
   copyBtn.dataset.code = codeText;
   head.append(copyBtn);
 
@@ -443,7 +443,7 @@ function isRecommendedOption(opt) {
   return /\(Recommended\)|（推奨）|推奨|おすすめ/i.test(`${label} ${desc}`);
 }
 
-function guardTwoStepButton(button, onConfirm, { armedLabel = 'もう一度押して送信', timeoutMs = 4000 } = {}) {
+function guardTwoStepButton(button, onConfirm, { armedLabel = 'Press again to send', timeoutMs = 4000 } = {}) {
   if (!button || typeof onConfirm !== 'function') return null;
   const baseTitle = button.getAttribute('title') || button.title || '';
   const baseAria = button.getAttribute('aria-label') || baseTitle;
@@ -521,7 +521,7 @@ function createRoomBottomBar({
       b.className = word === 'yes' || word === 'no' ? 'choice-yn' : 'choice-num';
       b.textContent = word === 'yes' ? 'YES' : word === 'no' ? 'No' : word;
       b.dataset.word = word;
-      b.title = word === 'yes' ? 'はい (Y)' : word === 'no' ? 'いいえ (N)' : word;
+      b.title = word === 'yes' ? 'Yes (Y)' : word === 'no' ? 'No (N)' : word;
       if (word === 'yes' || word === 'no') choices.append(b);
       else choiceNumGroup.append(b);
     }
@@ -534,10 +534,10 @@ function createRoomBottomBar({
   if (!footerGroup) {
     footerGroup = document.createElement('span');
     footerGroup.className = 'footer-icon-group';
-    compactBtn = chatButton('compress', '会話を圧縮', 'cb outer-foot-btn');
-    progressBtn = chatButton('progress', '進捗確認', 'cb outer-foot-btn');
-    wrapupBtn = chatButton('moon', 'お疲れ様', 'cb outer-foot-btn wrapup');
-    viewBtn = chatButton('term', 'ターミナル表示に切替', 'cb outer-foot-btn');
+    compactBtn = chatButton('compress', 'Compact conversation', 'cb outer-foot-btn');
+    progressBtn = chatButton('progress', 'Check progress', 'cb outer-foot-btn');
+    wrapupBtn = chatButton('moon', 'Wrap up session', 'cb outer-foot-btn wrapup');
+    viewBtn = chatButton('term', 'Switch to terminal view', 'cb outer-foot-btn');
     footerGroup.append(compactBtn, progressBtn, wrapupBtn, viewBtn);
   }
   if (!el) {
@@ -555,7 +555,7 @@ function createRoomBottomBar({
   if (onCompact && compactBtn) compactBtn.onclick = onCompact;
   if (onProgress && progressBtn) progressBtn.onclick = onProgress;
   if (onWrapup && wrapupBtn) {
-    guardTwoStepButton(wrapupBtn, onWrapup, { armedLabel: 'もう一度押しておつかれさまを送信' });
+    guardTwoStepButton(wrapupBtn, onWrapup, { armedLabel: 'Press again to wrap up session' });
   }
   if (onToggleView && viewBtn) viewBtn.onclick = onToggleView;
 
@@ -565,7 +565,7 @@ function createRoomBottomBar({
     if (viewBtn) {
       viewBtn.classList.toggle('answers-chat-btn', !isChat);
       viewBtn.classList.toggle('is-active', !isChat);
-      const label = isChat ? 'ターミナル表示に切替' : 'チャット表示に切替';
+      const label = isChat ? 'Switch to terminal view' : 'Switch to chat view';
       viewBtn.title = label;
       viewBtn.setAttribute('aria-label', label);
       const ico = chatIcon(isChat ? 'term' : 'chat');
@@ -605,38 +605,38 @@ const SHARED_EFFORT_OPTIONS = {
 
 const SHARED_SLASH_COMMANDS = {
   claude: [
-    ['/model', 'モデルを切り替え（既定値を上書き、一時変更は s キー）'],
-    ['/effort', '推論レベルを切り替え（既定値を上書き）'],
-    ['/compact', '会話を圧縮してコンテキストを節約'],
-    ['/clear', '会話履歴をクリア'],
-    ['/context', 'コンテキスト使用量を確認'],
-    ['/cost', 'トークン使用量とコストを確認'],
-    ['/plan', 'プランモードに切り替え'],
-    ['/permissions', '権限設定を確認・変更'],
-    ['/status', 'セッション状態を確認'],
-    ['/help', 'ヘルプを表示'],
+    ['/model', 'Switch model (saves default; press s for temporary)'],
+    ['/effort', 'Switch reasoning effort (saves default)'],
+    ['/compact', 'Compact conversation to save context'],
+    ['/clear', 'Clear conversation history'],
+    ['/context', 'Check context usage'],
+    ['/cost', 'Check token usage and cost'],
+    ['/plan', 'Switch to plan mode'],
+    ['/permissions', 'View or change permissions'],
+    ['/status', 'Check session status'],
+    ['/help', 'Show help'],
   ],
   codex: [
-    ['/model', 'モデル・推論レベルを切り替え'],
-    ['/approvals', '承認ポリシーを変更'],
-    ['/permissions', 'サンドボックス・権限を確認'],
-    ['/compact', '会話を圧縮'],
-    ['/new', '新しいスレッドを開始'],
-    ['/diff', '現在の差分を表示'],
-    ['/status', 'セッション状態を確認'],
+    ['/model', 'Switch model and reasoning effort'],
+    ['/approvals', 'Change approval policy'],
+    ['/permissions', 'Check sandbox and permissions'],
+    ['/compact', 'Compact conversation'],
+    ['/new', 'Start a new thread'],
+    ['/diff', 'Show current diff'],
+    ['/status', 'Check session status'],
   ],
   agy: [
-    ['/model', 'モデルを切り替え'],
-    ['/effort', '推論レベルを切り替え'],
-    ['/compact', '会話を圧縮'],
-    ['/clear', '会話履歴をクリア'],
-    ['/status', 'セッション状態を確認'],
+    ['/model', 'Switch model'],
+    ['/effort', 'Switch reasoning effort'],
+    ['/compact', 'Compact conversation'],
+    ['/clear', 'Clear conversation history'],
+    ['/status', 'Check session status'],
   ],
   grok: [
-    ['/model', 'モデルを切り替え'],
-    ['/compact', '会話を圧縮'],
-    ['/clear', '会話履歴をクリア'],
-    ['/status', 'セッション状態を確認'],
+    ['/model', 'Switch model'],
+    ['/compact', 'Compact conversation'],
+    ['/clear', 'Clear conversation history'],
+    ['/status', 'Check session status'],
   ],
 };
 
@@ -661,7 +661,7 @@ function buildAskHistoryNode(ev) {
       st.append(chatIcon(isError ? 'ng' : 'ok', 'ci'));
       head.append(st);
     }
-    const qEl = chatDiv('ask-history-q', q.question || '質問');
+    const qEl = chatDiv('ask-history-q', q.question || 'Question');
     head.append(qEl);
     item.append(head);
 
@@ -699,7 +699,7 @@ function buildAskHistoryNode(ev) {
       const ansRow = chatDiv('ask-history-answer');
       const badge = document.createElement('span');
       badge.className = 'ask-history-ans-badge';
-      badge.textContent = isError ? '中断' : '回答';
+      badge.textContent = isError ? 'Interrupted' : 'Answered';
       const txt = document.createElement('span');
       txt.className = 'ask-history-ans-text';
       txt.textContent = ansText;
@@ -709,7 +709,7 @@ function buildAskHistoryNode(ev) {
       const ansRow = chatDiv('ask-history-answer');
       const badge = document.createElement('span');
       badge.className = 'ask-history-ans-badge is-error';
-      badge.textContent = 'キャンセル';
+      badge.textContent = 'Cancelled';
       ansRow.append(badge);
       item.append(ansRow);
     }

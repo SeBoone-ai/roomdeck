@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import ask_store, chat, hooks, room, topics
+from . import ask_store, chat, conductor_step, hooks, room, topics
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ROOMDECK_PORT", "7690"))
@@ -534,7 +534,7 @@ def _capture_agy_bang_output(session, cmd, call_id, at_iso, *, conv=None, timeou
             truncated = True
         else:
             status = "error"
-            out_text = "(出力取得タイムアウト)"
+            out_text = "(output capture timed out)"
     chat.push_synthetic_event(session, {
         "at": at_iso,
         "kind": "result",
@@ -626,7 +626,7 @@ def _question_option_count(action):
     return len(opts)
 
 
-CANCEL_QUESTION_TEXT = "（質問をキャンセルしました。回答なしでチャットを続けます。）"
+CANCEL_QUESTION_TEXT = "(Question cancelled. Continuing chat without an answer.)"
 
 
 def respond_to_action(session, body, *, target=None):
@@ -715,7 +715,9 @@ def decide_ask(body):
         kind = item["kind"]
         if kind == "proposal" and decision not in ask_store.PROPOSAL_DECISIONS:
             raise ValueError("bad ask decision")
-        if kind != "proposal" and decision not in ("yes", "no"):
+        if kind == "notice" and decision not in ask_store.NOTICE_DECISIONS:
+            raise ValueError("bad ask decision")
+        if kind == "ask" and decision not in ("yes", "no"):
             raise ValueError("bad ask decision")
         decided_at = ask_store.now_iso()
         ask_store.append_proposal_decision({
@@ -737,7 +739,7 @@ def decide_ask(body):
     if item["kind"] == "proposal" and decision == "approve_rec":
         msg = f"[deck->conductor] PROPOSAL-DECISION {ask_id} approve_rec: {item.get('recommend') or item.get('text') or ''}"
         topics._deliver_line(room.CONDUCTOR, msg)
-    elif item["kind"] != "proposal":
+    elif item["kind"] == "ask":
         label = "YES" if decision == "yes" else "NO"
         target_room = owner if room.tmux("has-session", "-t", f"={owner}").returncode == 0 else room.CONDUCTOR
         topics._deliver_line(target_room, f"[deck->{target_room}] ASK-DECISION {ask_id} {label}")
@@ -746,6 +748,19 @@ def decide_ask(body):
     except Exception:
         pass
     return {"ok": True, "id": ask_id, "decision": decision, "idempotent": False}
+
+
+def dismiss_all_asks(body):
+    kind = body.get("kind") if isinstance(body, dict) else None
+    if kind not in ("proposal", "notice"):
+        raise ValueError("bad dismiss-all kind")
+    decision = "seen" if kind == "notice" else "dismiss"
+    cleared = ask_store.clear_kind(kind, decision=decision)
+    try:
+        topics.refresh_card()
+    except Exception:
+        pass
+    return {"ok": True, "kind": kind, "cleared": cleared}
 
 
 def talk_ask(body):
@@ -1092,6 +1107,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"room": name})
             if path == "/api/asks/decide":
                 return self._send(200, decide_ask(body))
+            if path == "/api/asks/dismiss-all":
+                return self._send(200, dismiss_all_asks(body))
             if path == "/api/asks/talk":
                 return self._send(200, talk_ask(body))
             if path == "/api/open-file":
@@ -1367,13 +1384,35 @@ class Handler(BaseHTTPRequestHandler):
                 watch_end(session)
 
 
+class DeckHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # The stdlib default of 5 drops connections during parallel page loads.
+    request_queue_size = 128
+
+
+MAINTENANCE_INTERVAL_SECONDS = 15
+
+
+def conductor_maintenance_loop(stop_event):
+    """Background loop for opt-in conductor automation (no-op when all options are OFF)."""
+    while not stop_event.wait(MAINTENANCE_INTERVAL_SECONDS):
+        try:
+            conductor_step.maintenance_tick()
+        except Exception:  # noqa: BLE001
+            continue
+
+
 def main(first_room=False):
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    server.daemon_threads = True
-    with server:
-        if first_room and not room.sessions():
-            room.open_first_shell()
-        server.serve_forever()
+    stop_event = threading.Event()
+    threading.Thread(target=conductor_maintenance_loop, args=(stop_event,), daemon=True).start()
+    server = DeckHTTPServer((HOST, PORT), Handler)
+    try:
+        with server:
+            if first_room and not room.sessions():
+                room.open_first_shell()
+            server.serve_forever()
+    finally:
+        stop_event.set()
 
 
 if __name__ == "__main__":
