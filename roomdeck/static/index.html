@@ -10,7 +10,7 @@ document.documentElement.classList.toggle('mobile-mode', params.get('mobile') ==
 document.documentElement.classList.toggle('embed-mode', params.get('embed') === '1');
 </script>
 <link rel="stylesheet" href="static/room-shared.css?v=3">
-<link rel="stylesheet" href="static/deck.css?v=8">
+<link rel="stylesheet" href="static/deck.css?v=9">
 <meta name="theme-color" content="#141414">
 </head>
 <body>
@@ -35,7 +35,6 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
         <div class="tabs tabs-2" role="tablist">
           <button role="tab" id="t-room" aria-selected="true" data-v="room" title="Rooms" aria-label="Rooms">
             <svg class="tab-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-            <span id="room-badge" class="badge tab-count">0</span>
           </button>
           <button role="tab" id="t-remind" aria-selected="false" data-v="remind" title="Remind" aria-label="Remind">
             <svg class="tab-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -114,6 +113,6 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
 <script src="static/display.js?v=1"></script>
 <script src="static/room-ui.js?v=1"></script>
 <script src="static/chat.js?v=2"></script>
-<script src="static/deck.js?v=7"></script>
+<script src="static/deck.js?v=8"></script>
 </body>
 </html>

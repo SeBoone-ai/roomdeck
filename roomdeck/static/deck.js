@@ -1587,6 +1587,17 @@ function buildLocalMetrics(d) {
   return values;
 }
 
+function buildLocalHeaderTitle(workingCount = 0) {
+  const wrap = el('span', 'machine-title-group');
+  wrap.appendChild(el('b', 'machine-name', 'Local'));
+  if (workingCount > 0) {
+    const pill = el('span', 'working-count', `${workingCount} running`);
+    pill.title = `${workingCount} work room(s) currently running`;
+    wrap.appendChild(pill);
+  }
+  return wrap;
+}
+
 function renderMachine() {
   const box = document.getElementById('load');
   if (box) box.textContent = '';
@@ -1594,8 +1605,9 @@ function renderMachine() {
   if (loadSec) loadSec.hidden = true;
   const localHdr = document.getElementById('local-machine-hdr');
   if (localHdr) {
+    const workingCount = typeof deck.workingWorkRooms === 'function' ? deck.workingWorkRooms().length : 0;
     localHdr.textContent = '';
-    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(deck.load));
+    localHdr.append(buildLocalHeaderTitle(workingCount), buildLocalMetrics(deck.load));
   }
 }
 
@@ -2253,13 +2265,52 @@ const deck = {
     });
   },
 
+  hasLiveAskBacking(ask) {
+    if (!ask || ask.kind === 'proposal' || ask.kind === 'completion' || ask.kind === 'notice') return false;
+    const owner = ask.room || ask.from;
+    if (owner && isPersonalWorkRoom(owner)) {
+      const r = (this.rooms || []).find(item => item && item.name === owner);
+      return Boolean(r && r.state !== 'ended');
+    }
+    return true;
+  },
+
+  liveAskRooms() {
+    return new Set(
+      (this.asks || [])
+        .filter(a => this.hasLiveAskBacking(a))
+        .map(a => a.room || a.from)
+        .filter(Boolean),
+    );
+  },
+
+  isRowWorking(name, state, waitingSet = null, askRooms = null) {
+    if (state !== 'working') return false;
+    if (waitingSet && waitingSet.has(name)) return false;
+    if (askRooms && askRooms.has(name)) return false;
+    return true;
+  },
+
+  workingWorkRooms() {
+    const waitingSet = new Set(this.waitingRooms().map(r => r.name));
+    const askRooms = this.liveAskRooms();
+    return (this.rooms || []).filter(r =>
+      r && r.room && isPersonalWorkRoom(r.name) && this.isRowWorking(r.name, r.state, waitingSet, askRooms),
+    );
+  },
+
   updateBadges() {
-    const activeRooms = this.rooms.filter(r => r.room && r.name !== 'watch').length + (this.gk ? this.gk.length : 0);
+    const workingCount = this.workingWorkRooms().length;
+    const roomTab = document.getElementById('t-room');
+    if (roomTab) {
+      const label = workingCount > 0 ? `Rooms (${workingCount} running)` : 'Rooms';
+      roomTab.title = label;
+      roomTab.setAttribute('aria-label', label);
+    }
     const roomBadge = document.getElementById('room-badge');
     if (roomBadge) {
-      roomBadge.hidden = false;
-      roomBadge.textContent = String(activeRooms);
-      roomBadge.classList.toggle('has-items', false);
+      roomBadge.hidden = true;
+      roomBadge.textContent = '';
     }
     const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
     const waitingRooms = this.waitingRooms();
@@ -2881,7 +2932,7 @@ const deck = {
     if (!view) return;
     const scrolled = view.scrollTop;
     view.textContent = '';
-    const askRooms = new Set(this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion' && a.kind !== 'notice').map(a => a.room || a.from));
+    const askRooms = this.liveAskRooms();
     const caseMasterRooms = new Set();
     const caseWaitingRooms = new Set();
     for (const sec of (this.cases && Array.isArray(this.cases.sections)) ? this.cases.sections : []) {
@@ -2892,7 +2943,7 @@ const deck = {
       }
     }
     const classifyRoomGroup = (name, state, noteText, pending = false) => {
-      if (state === 'working') return 'working';
+      if (this.isRowWorking(name, state, pending ? new Set([name]) : null, askRooms)) return 'working';
       if (state === 'approval' || pending || askRooms.has(name) || caseMasterRooms.has(name)) return 'master';
       if (state === 'waiting' || caseWaitingRooms.has(name)) return 'waiting';
       return 'next';
@@ -2956,9 +3007,10 @@ const deck = {
       return ROOM_GROUPS.flatMap(grp => grouped[grp.id].map(entry => ({ entry, grp })));
     };
     const renderedDoneBadges = {};
+    const workingCount = this.workingWorkRooms().length;
     const localHdr = el('div', 'grp machine-hdr local-hdr');
     localHdr.id = 'local-machine-hdr';
-    localHdr.append(el('b', 'machine-name', 'Local'), buildLocalMetrics(this.load));
+    localHdr.append(buildLocalHeaderTitle(workingCount), buildLocalMetrics(this.load));
     view.appendChild(localHdr);
 
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
@@ -3018,8 +3070,11 @@ const deck = {
         }
       }
       view.appendChild(row);
-      if (role === parentRole && !isFolded) {
-        for (const { entry: { item: r, note }, grp } of orderedWork) {
+      if (role === parentRole) {
+        const visibleChildren = isFolded
+          ? orderedWork.filter(({ entry }) => this.isRowWorking(entry.item.name, entry.item.state, waitingSet, askRooms))
+          : orderedWork;
+        for (const { entry: { item: r, note }, grp } of visibleChildren) {
           view.appendChild(makeRoomRow(
             r.name,
             note,
@@ -3027,7 +3082,11 @@ const deck = {
             grp.title,
             shown.has(r.name),
             () => this.openRoom(r.name, this.menuTargetPane()),
-            { isPrivate: true, isChild: this.conductor, isWaiting: grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name) },
+            {
+              isPrivate: true,
+              isChild: this.conductor,
+              isWaiting: grp.id === 'master' || r.state === 'approval' || waitingSet.has(r.name),
+            },
           ));
         }
       }
