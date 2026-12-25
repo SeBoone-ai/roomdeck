@@ -2982,7 +2982,7 @@ const deck = {
         role === 'conductor' ? 'Conductor' : isMain ? (this.conductor ? 'Talk' : 'Active') : 'Watch',
         shown.has(fixed.name),
         () => this.openRoom(fixed.name, this.menuTargetPane()),
-      ) : makeRoomRow(role, 'Start', 'd', 'Stopped', false, () => this.openFixed(role), { isStopped: true });
+      ) : makeRoomRow(role, 'Start', 'd', 'Stopped', false, () => this.confirmOpenRoom(role), { isStopped: true });
       if (role === parentRole && workRooms.length > 0) {
         if (isFolded && attentionChildren.length > 0) {
           const look = el('button', 'fold-look');
@@ -3170,6 +3170,55 @@ const deck = {
 
 
 
+
+  confirmAction({ title, body, okLabel = 'Confirm', cancelLabel = 'Cancel', danger = false }) {
+    const dlg = document.getElementById('confirm-dialog');
+    const titleEl = document.getElementById('confirm-dlg-title');
+    const bodyEl = document.getElementById('confirm-dlg-body');
+    const okBtn = document.getElementById('confirm-dlg-ok');
+    const cancelBtn = document.getElementById('confirm-dlg-cancel');
+    if (!dlg || !titleEl || !bodyEl || !okBtn || !cancelBtn || typeof dlg.showModal !== 'function') {
+      return Promise.resolve(typeof confirm === 'function' ? confirm(`${title}\n${body}`) : true);
+    }
+    titleEl.textContent = title || 'Confirm';
+    bodyEl.textContent = body || '';
+    okBtn.textContent = okLabel;
+    cancelBtn.textContent = cancelLabel;
+    okBtn.className = danger ? 'danger' : 'primary';
+    return new Promise(resolve => {
+      let settled = false;
+      const finish = answer => {
+        if (settled) return;
+        settled = true;
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        dlg.removeEventListener('close', onClose);
+        dlg.removeEventListener('cancel', onCancel);
+        if (dlg.open) dlg.close();
+        resolve(answer);
+      };
+      const onClose = () => finish(false);
+      const onCancel = ev => { ev?.preventDefault?.(); finish(false); };
+      okBtn.onclick = () => finish(true);
+      cancelBtn.onclick = () => finish(false);
+      dlg.addEventListener('close', onClose);
+      dlg.addEventListener('cancel', onCancel);
+      if (!dlg.open) dlg.showModal();
+    });
+  },
+
+  async confirmOpenRoom(role) {
+    const label = roomDisplayName(role);
+    const ok = await this.confirmAction({
+      title: `Start ${label}?`,
+      body: `${label} is not running yet. Start this room now?`,
+      okLabel: 'Start',
+      cancelLabel: 'Cancel',
+    });
+    if (!ok) return false;
+    await this.openFixed(role);
+    return true;
+  },
 
   async openFixed(role) {
     if (role === 'main') return this.newRoom(null, false, 'main');

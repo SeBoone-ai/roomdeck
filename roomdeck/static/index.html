@@ -10,7 +10,7 @@ document.documentElement.classList.toggle('mobile-mode', params.get('mobile') ==
 document.documentElement.classList.toggle('embed-mode', params.get('embed') === '1');
 </script>
 <link rel="stylesheet" href="static/room-shared.css?v=3">
-<link rel="stylesheet" href="static/deck.css?v=7">
+<link rel="stylesheet" href="static/deck.css?v=8">
 <meta name="theme-color" content="#141414">
 </head>
 <body>
@@ -102,10 +102,18 @@ document.documentElement.classList.toggle('embed-mode', params.get('embed') === 
     <button type="button" id="q-dlg-room" class="icon-btn" title="Open in room" aria-label="Open in room" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
   </div>
 </dialog>
+<dialog id="confirm-dialog" aria-labelledby="confirm-dlg-title">
+  <h2 class="dlg-title" id="confirm-dlg-title"></h2>
+  <p class="confirm-dlg-body" id="confirm-dlg-body"></p>
+  <div class="row confirm-dlg-actions">
+    <button type="button" id="confirm-dlg-cancel">Cancel</button>
+    <button type="button" id="confirm-dlg-ok" class="primary">Start</button>
+  </div>
+</dialog>
 <script src="static/themes.js?v=3"></script>
 <script src="static/display.js?v=1"></script>
 <script src="static/room-ui.js?v=1"></script>
 <script src="static/chat.js?v=2"></script>
-<script src="static/deck.js?v=6"></script>
+<script src="static/deck.js?v=7"></script>
 </body>
 </html>
