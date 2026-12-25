@@ -2299,7 +2299,28 @@ const deck = {
     );
   },
 
-  updateBadges() {
+  remindSnapshot() {
+    const raw = Array.isArray(this.asks) ? this.asks : [];
+    const asks = raw.filter(a => this.hasLiveAskBacking(a));
+    const proposals = raw.filter(a => a && a.kind === 'proposal');
+    const notices = raw.filter(a => a && (a.kind === 'notice' || a.next_action === 'none'));
+    const waitingRooms = this.waitingRooms();
+    const actionCount = asks.length + waitingRooms.length;
+    const proposalCount = proposals.length;
+    const noticeCount = notices.length;
+    return {
+      asks,
+      waitingRooms,
+      proposals,
+      notices,
+      actionCount,
+      proposalCount,
+      noticeCount,
+      total: actionCount + proposalCount + noticeCount,
+    };
+  },
+
+  updateBadges(snapshot = null) {
     const workingCount = this.workingWorkRooms().length;
     const roomTab = document.getElementById('t-room');
     if (roomTab) {
@@ -2312,32 +2333,22 @@ const deck = {
       roomBadge.hidden = true;
       roomBadge.textContent = '';
     }
-    const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
-    const waitingRooms = this.waitingRooms();
-    const remindCount = remindAsks.length + waitingRooms.length;
+    const snap = snapshot || this.remindSnapshot();
     const remindBadge = document.getElementById('remind-badge');
     if (remindBadge) {
       remindBadge.hidden = false;
-      remindBadge.textContent = String(remindCount);
-      remindBadge.classList.toggle('has-items', remindCount > 0);
-      remindBadge.classList.remove('proposal-only');
+      remindBadge.textContent = String(snap.total);
+      remindBadge.classList.toggle('has-items', snap.actionCount > 0);
+      remindBadge.classList.toggle('proposal-only', snap.actionCount === 0 && snap.proposalCount > 0);
+      remindBadge.classList.toggle('notice-only', snap.actionCount === 0 && snap.proposalCount === 0 && snap.noticeCount > 0);
     }
-    const proposalAsks = this.asks.filter(a => a.kind === 'proposal');
-    const caseItems = (this.cases && Array.isArray(this.cases.sections))
-      ? this.cases.sections.reduce((n, s) => n + (Array.isArray(s.cases) ? s.cases.length : 0), 0)
-      : 0;
-    const threadCount = (this.threadData && Array.isArray(this.threadData.threads)) ? this.threadData.threads.length : 0;
-    const caseCount = proposalAsks.length + caseItems + threadCount;
     const caseBadge = document.getElementById('case-badge');
     if (caseBadge) {
-      caseBadge.hidden = false;
-      caseBadge.textContent = String(caseCount);
-      caseBadge.classList.toggle('proposal-only', caseCount > 0);
+      caseBadge.hidden = true;
     }
     const projBadge = document.getElementById('project-badge');
     if (projBadge) {
-      projBadge.hidden = false;
-      projBadge.textContent = String(this.collectProjects().length);
+      projBadge.hidden = true;
     }
   },
 
@@ -2471,7 +2482,67 @@ const deck = {
     return 'd';
   },
 
+  async dismissAllByKind(kind) {
+    const label = kind === 'notice' ? 'notices' : 'proposals';
+    const count = (kind === 'notice' ? this.remindSnapshot().noticeCount : this.remindSnapshot().proposalCount);
+    if (!count) return;
+    if (kind === 'proposal') {
+      const ok = await this.confirmAction({
+        title: `Dismiss all ${count} proposal(s)?`,
+        body: 'All open proposal cards will be dismissed from Remind.',
+        okLabel: 'Dismiss all',
+        cancelLabel: 'Cancel',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await post('api/asks/dismiss-all', { kind });
+      this.asks = (this.asks || []).filter(a => (kind === 'notice' ? !(a.kind === 'notice' || a.next_action === 'none') : a.kind !== 'proposal'));
+      this.askToast = { msg: kind === 'notice' ? 'Marked all notices as seen' : `Dismissed all ${label}`, isConsult: false };
+      this._lastRenderSig = '';
+      this.renderRemindView();
+    } catch (err) {
+      this.askError = err?.message || `Failed to clear ${label}`;
+      this.renderRemindView();
+    }
+  },
+
+  buildNoticeCard(a, inFlight) {
+    const busy = inFlight.has(a.id);
+    const card = el('article', 'ask-card ask-item kind-notice' + (busy ? ' is-busy' : ''));
+    card.dataset.kind = 'notice';
+    const meta = el('div', 'ask-meta');
+    const caseWrap = el('span', 'ask-case');
+    caseWrap.append(
+      el('span', 'd'),
+      el('span', 'ask-case-name', (a.case || '').trim() || 'Notice'),
+      el('span', 'kind-pill notice', 'Notice'),
+    );
+    meta.append(caseWrap, el('span', 'ask-wait', this.askWaitShort(a.asked_at)));
+    card.append(meta, el('p', 'ask-q', (a.text || '').trim()));
+    if (a.detail && String(a.detail).trim()) {
+      card.append(el('p', 'ask-detail', String(a.detail).trim()));
+    }
+    const artifact = String(a.artifact || '').trim();
+    if (/^https:\/\//.test(artifact)) {
+      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || 'Open link'} ↗`);
+      link.href = artifact;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      card.append(link);
+    }
+    const actions = el('div', 'ask-actions icon-mode');
+    const seenBtn = iconButton(ICONS.check, 'Mark as seen', 'Mark as seen', 'btn-seen icon-action');
+    seenBtn.disabled = busy;
+    seenBtn.onclick = e => { e.stopPropagation(); return this.decideAsk(a, 'seen'); };
+    actions.append(seenBtn);
+    card.append(actions);
+    return card;
+  },
+
   buildAskCard(a, inFlight) {
+    if (a && (a.kind === 'notice' || a.next_action === 'none')) return this.buildNoticeCard(a, inFlight);
     const busy = inFlight.has(a.id);
     const isProposal = a.kind === 'proposal';
     const card = el('article', 'ask-card ask-item' + (isProposal ? ' kind-proposal' : '') + (busy ? ' is-busy' : ''));
@@ -2481,9 +2552,9 @@ const deck = {
     caseWrap.append(
       el('span', isProposal ? 'd p' : 'd r'),
       el('span', 'ask-case-name', (a.case || '').trim() || 'Ask'),
-      el('span', 'kind-pill ' + (isProposal ? 'proposal' : 'ask'), isProposal ? '次の一手' : '判断待ち'),
+      el('span', 'kind-pill ' + (isProposal ? 'proposal' : 'ask'), isProposal ? 'Next step' : 'Reply needed'),
     );
-        if (isProposal && a.talk_opened_at) caseWrap.append(el('span', 'kind-pill talk', '相談中'));
+    if (isProposal && a.talk_opened_at) caseWrap.append(el('span', 'kind-pill talk', 'In Talk'));
     meta.append(caseWrap, el('span', 'ask-wait', this.askWaitShort(a.asked_at)));
     card.append(meta, el('p', 'ask-q', (a.text || '').trim()));
     if (a.recommend && String(a.recommend).trim()) {
@@ -2494,7 +2565,7 @@ const deck = {
     }
     const artifact = String(a.artifact || '').trim();
     if (isProposal && /^https:\/\//.test(artifact)) {
-      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || '資料を見る'} ↗`);
+      const link = el('a', 'ask-artifact', `${(a.artifact_label || '').trim() || 'View artifact'} ↗`);
       link.href = artifact;
       link.target = '_blank';
       link.rel = 'noopener';
@@ -2504,9 +2575,9 @@ const deck = {
     const ifNo = (a.if_no || '').trim();
     if (!isProposal && (ifYes || ifNo)) {
       const prev = el('div', 'ask-previews');
-      for (const [lbl, txt] of [['はい', ifYes || '進めます'], ['いいえ', ifNo || '見送ります']]) {
+      for (const [lbl, txt] of [['Yes', ifYes || 'Proceed'], ['No', ifNo || 'Skip']]) {
         const row = el('div', 'ask-preview-row');
-        row.append(el('strong', '', lbl + '：'), el('span', '', txt));
+        row.append(el('strong', '', lbl + ': '), el('span', '', txt));
         prev.append(row);
       }
       card.append(prev);
@@ -2522,18 +2593,19 @@ const deck = {
     };
     if (isProposal) {
       actions.append(
-        iconAction('btn-yes icon-action', ICONS.play, '推奨案で進める', '推奨案で進める', () => this.decideAsk(a, 'approve_rec')),
-        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Talkで詳しく相談', 'Talkで詳しく相談', () => this.talkAsk(a)),
+        iconAction('btn-yes icon-action', ICONS.play, 'Proceed with recommended', 'Proceed with recommended', () => this.decideAsk(a, 'approve_rec')),
+        iconAction('btn-no icon-action', ICONS.close, 'Dismiss', 'Dismiss', () => this.decideAsk(a, 'dismiss')),
+        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Discuss in Talk', 'Discuss in Talk', () => this.talkAsk(a)),
       );
     } else {
-      const yesShort = String(a.yes_label || a.action_label || (a.irreversible ? '実行' : '')).trim();
+      const yesShort = String(a.yes_label || a.action_label || (a.irreversible ? 'Run' : '')).trim();
       const yesCls = (a.irreversible ? 'btn-danger-yes' : 'btn-yes') + ' icon-action';
-      const yesTitle = yesShort ? `${yesShort}${a.irreversible ? '（取り消し不可）' : ''}` : 'はい';
-      const yesAria = yesShort || 'はい';
+      const yesTitle = yesShort ? `${yesShort}${a.irreversible ? ' (irreversible)' : ''}` : 'Yes';
+      const yesAria = yesShort || 'Yes';
       actions.append(
         iconAction(yesCls, ICONS.check, yesTitle, yesAria, () => this.decideAsk(a, 'yes'), yesShort),
-        iconAction('btn-no icon-action', ICONS.close, 'いいえ', 'いいえ', () => this.decideAsk(a, 'no')),
-        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, '詳しく相談', '詳しく相談', () => this.openAsk(a)),
+        iconAction('btn-no icon-action', ICONS.close, 'No', 'No', () => this.decideAsk(a, 'no')),
+        iconAction('btn-consult icon-action btn-consult-icon', ICONS.consult, 'Discuss', 'Discuss', () => this.openAsk(a)),
       );
       card.onclick = () => this.openQuestionModal({ kind: 'ask', ask: a });
     }
@@ -2557,20 +2629,18 @@ const deck = {
       toast.id = 'ask-toast';
       view.appendChild(toast);
     }
-    this.updateBadges();
-    const remindAsks = this.asks.filter(a => a.kind !== 'proposal' && a.kind !== 'completion');
-    const waitingRooms = this.waitingRooms();
-    const total = remindAsks.length + waitingRooms.length;
-    if (!total) {
-      view.appendChild(el('div', 'empty', 'いま返事待ちはありません'));
+    const snap = this.remindSnapshot();
+    this.updateBadges(snap);
+    if (!snap.total) {
+      view.appendChild(el('div', 'empty', 'Nothing waiting right now'));
       view.scrollTop = scrolled;
       return;
     }
-    const grp = el('div', 'grp');
-    grp.appendChild(el('span', '', `回答待ち ${total}件`));
-    view.appendChild(grp);
-    if (waitingRooms.length) {
-      for (const r of waitingRooms) {
+    if (snap.actionCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Needs reply (${snap.actionCount})`));
+      view.appendChild(grp);
+      for (const r of snap.waitingRooms) {
         const act = r.pendingAction;
         const isQ = this.isRemindQuestionAction(act);
         const card = el('div', 'remind-card remind-compact');
@@ -2578,10 +2648,10 @@ const deck = {
         const dot = el('span', 'd r');
         const displayName = roomDisplayName(r.name);
         const nameEl = el('span', 'remind-room-name', displayName);
-        const expBtn = iconButton(ICONS.chevronRight, '詳細を展開', '詳細を展開', 'remind-exp');
+        const expBtn = iconButton(ICONS.chevronRight, 'Toggle details', 'Toggle details', 'remind-exp');
         const jumpBtn = isQ
-          ? iconButton(ICONS.chat, 'ルームの入力欄へ', 'ルームの入力欄へ', 'remind-jump')
-          : iconButton(ICONS.term, '端末で開く', '端末で開く', 'remind-jump');
+          ? iconButton(ICONS.chat, 'Open room chat', 'Open room chat', 'remind-jump')
+          : iconButton(ICONS.term, 'Open in terminal', 'Open in terminal', 'remind-jump');
         const detail = el('div', 'remind-detail');
         detail.hidden = true;
         const metaLine = el('div', 'remind-detail-meta');
@@ -2589,10 +2659,10 @@ const deck = {
         const timeText = this.formatRemindTime(act);
         const q = isQ ? (act.questions?.[0] || {}) : null;
         const opts = q && Array.isArray(q.options) ? q.options : [];
-        const isYesNo = opts.length === 2 && /^(yes|はい)$/i.test((opts[0]?.label || '').trim()) && /^(no|いいえ)$/i.test((opts[1]?.label || '').trim());
+        const isYesNo = opts.length === 2 && /^(yes)$/i.test((opts[0]?.label || '').trim()) && /^(no)$/i.test((opts[1]?.label || '').trim());
         const choiceLabel = isQ
-          ? (isYesNo ? 'Yes / No' : `${opts.length}つの選択肢`)
-          : (act?.kind === 'plan_approval' ? 'プラン承認待ち' : (act?.tool ? `承認待ち · ${act.tool}` : '承認待ち'));
+          ? (isYesNo ? 'Yes / No' : `${opts.length} choices`)
+          : (act?.kind === 'plan_approval' ? 'Plan approval' : (act?.tool ? `Approval · ${act.tool}` : 'Approval needed'));
         metaLine.append(el('span', 'remind-detail-name', labelText));
         if (timeText) metaLine.append(el('span', 'remind-detail-time', timeText));
         metaLine.append(el('span', 'remind-detail-kind', choiceLabel));
@@ -2617,10 +2687,38 @@ const deck = {
         };
         view.appendChild(card);
       }
+      if (snap.asks.length) {
+        const stack = el('div', 'ask-stack');
+        for (const a of snap.asks) stack.appendChild(this.buildAskCard(a, inFlight));
+        view.appendChild(stack);
+      }
     }
-    if (remindAsks.length) {
+    if (snap.proposalCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Next steps (${snap.proposalCount})`));
+      if (snap.proposalCount > 1) {
+        const clr = el('button', 'remind-sec-action', 'Dismiss all');
+        clr.type = 'button';
+        clr.onclick = () => this.dismissAllByKind('proposal');
+        grp.appendChild(clr);
+      }
+      view.appendChild(grp);
       const stack = el('div', 'ask-stack');
-      for (const a of remindAsks) stack.appendChild(this.buildAskCard(a, inFlight));
+      for (const a of snap.proposals) stack.appendChild(this.buildAskCard(a, inFlight));
+      view.appendChild(stack);
+    }
+    if (snap.noticeCount > 0) {
+      const grp = el('div', 'grp');
+      grp.appendChild(el('span', '', `Notices (${snap.noticeCount})`));
+      if (snap.noticeCount > 1) {
+        const clr = el('button', 'remind-sec-action', 'Mark all seen');
+        clr.type = 'button';
+        clr.onclick = () => this.dismissAllByKind('notice');
+        grp.appendChild(clr);
+      }
+      view.appendChild(grp);
+      const stack = el('div', 'ask-stack notice-stack');
+      for (const a of snap.notices) stack.appendChild(this.buildNoticeCard(a, inFlight));
       view.appendChild(stack);
     }
     view.scrollTop = scrolled;

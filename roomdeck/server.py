@@ -715,7 +715,9 @@ def decide_ask(body):
         kind = item["kind"]
         if kind == "proposal" and decision not in ask_store.PROPOSAL_DECISIONS:
             raise ValueError("bad ask decision")
-        if kind != "proposal" and decision not in ("yes", "no"):
+        if kind == "notice" and decision not in ask_store.NOTICE_DECISIONS:
+            raise ValueError("bad ask decision")
+        if kind == "ask" and decision not in ("yes", "no"):
             raise ValueError("bad ask decision")
         decided_at = ask_store.now_iso()
         ask_store.append_proposal_decision({
@@ -737,7 +739,7 @@ def decide_ask(body):
     if item["kind"] == "proposal" and decision == "approve_rec":
         msg = f"[deck->conductor] PROPOSAL-DECISION {ask_id} approve_rec: {item.get('recommend') or item.get('text') or ''}"
         topics._deliver_line(room.CONDUCTOR, msg)
-    elif item["kind"] != "proposal":
+    elif item["kind"] == "ask":
         label = "YES" if decision == "yes" else "NO"
         target_room = owner if room.tmux("has-session", "-t", f"={owner}").returncode == 0 else room.CONDUCTOR
         topics._deliver_line(target_room, f"[deck->{target_room}] ASK-DECISION {ask_id} {label}")
@@ -746,6 +748,19 @@ def decide_ask(body):
     except Exception:
         pass
     return {"ok": True, "id": ask_id, "decision": decision, "idempotent": False}
+
+
+def dismiss_all_asks(body):
+    kind = body.get("kind") if isinstance(body, dict) else None
+    if kind not in ("proposal", "notice"):
+        raise ValueError("bad dismiss-all kind")
+    decision = "seen" if kind == "notice" else "dismiss"
+    cleared = ask_store.clear_kind(kind, decision=decision)
+    try:
+        topics.refresh_card()
+    except Exception:
+        pass
+    return {"ok": True, "kind": kind, "cleared": cleared}
 
 
 def talk_ask(body):
@@ -1092,6 +1107,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"room": name})
             if path == "/api/asks/decide":
                 return self._send(200, decide_ask(body))
+            if path == "/api/asks/dismiss-all":
+                return self._send(200, dismiss_all_asks(body))
             if path == "/api/asks/talk":
                 return self._send(200, talk_ask(body))
             if path == "/api/open-file":

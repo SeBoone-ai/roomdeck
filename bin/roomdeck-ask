@@ -59,8 +59,8 @@ def cmd_add(args: argparse.Namespace) -> int:
         entry["artifact"] = artifact
     if workdir:
         entry["workdir"] = workdir
-    if kind == "proposal":
-        entry["kind"] = "proposal"
+    if kind in ("proposal", "notice"):
+        entry["kind"] = kind
         for key in ("source_task_id", "dedup_key", "artifact_label", "recommend_brief"):
             val = " ".join((getattr(args, key, "") or "").split()).strip()
             if val:
@@ -76,6 +76,11 @@ def cmd_add(args: argparse.Namespace) -> int:
         queued = ask_store.submit_proposal(entry, path)
         if queued is None:
             print("roomdeck-ask: duplicate proposal skipped", file=sys.stderr)
+            return 3
+    elif kind == "notice":
+        queued = ask_store.submit_notice(entry, path)
+        if queued is None:
+            print("roomdeck-ask: duplicate notice skipped", file=sys.stderr)
             return 3
     else:
         def update():
@@ -96,6 +101,8 @@ def cmd_list(args: argparse.Namespace) -> int:
     items = [ask_store.normalize(r) for r in load_asks()]
     if getattr(args, "proposals", False):
         items = [r for r in items if r["kind"] == "proposal" and (args.all or ask_store.surface_due(r))]
+    elif getattr(args, "notices", False):
+        items = [r for r in items if r["kind"] == "notice"]
     if args.json:
         print(json.dumps(items, ensure_ascii=False))
         return 0
@@ -168,6 +175,7 @@ def main(argv=None) -> int:
     p_list = sub.add_parser("list")
     p_list.add_argument("--json", action="store_true")
     p_list.add_argument("--proposals", action="store_true", help="proposal cards not surfaced within the cooldown")
+    p_list.add_argument("--notices", action="store_true", help="informational notices awaiting acknowledgement")
     p_list.add_argument("--all", action="store_true", help="with --proposals: include cards still in cooldown")
     p_drop = sub.add_parser("drop")
     p_drop.add_argument("id")

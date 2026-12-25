@@ -9,8 +9,9 @@ from pathlib import Path
 import time
 import uuid
 
-KINDS = ("ask", "proposal")
+KINDS = ("ask", "proposal", "notice")
 PROPOSAL_DECISIONS = ("approve_rec", "dismiss")
+NOTICE_DECISIONS = ("seen",)
 SURFACE_COOLDOWN_S = 4 * 3600
 DISMISS_DEDUP_S = 24 * 3600
 DEFAULT_PROPOSAL_CHOICES = [
@@ -70,7 +71,10 @@ def _epoch(ts) -> float | None:
 
 
 def kind_of(item: dict) -> str:
-    return "proposal" if item.get("kind") == "proposal" else "ask"
+    raw = item.get("kind")
+    if raw == "notice" or item.get("next_action") == "none":
+        return "notice"
+    return "proposal" if raw == "proposal" else "ask"
 
 
 def normalize(item: dict) -> dict:
@@ -78,6 +82,8 @@ def normalize(item: dict) -> dict:
     out["kind"] = kind_of(item)
     if out["kind"] == "proposal" and not isinstance(out.get("choices"), list):
         out["choices"] = [dict(c) for c in DEFAULT_PROPOSAL_CHOICES]
+    elif out["kind"] == "notice":
+        out.pop("choices", None)
     return out
 
 
@@ -135,7 +141,7 @@ def _norm_artifact(val) -> str:
 
 
 def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None:
-    """Queue a proposal card; deduplicate open items by source_task_id, dedup_key, or artifact."""
+    """Queue a proposal or notice card; deduplicate open items by source_task_id, dedup_key, or artifact."""
     target = path or asks_path()
     card = normalize(dict(entry, kind=kind))
     card.setdefault("id", f"ask-{uuid.uuid4().hex[:8]}")
@@ -143,7 +149,7 @@ def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None
     for key in ("talk_surfaced_at", "talk_opened_at", "thread_id"):
         card.setdefault(key, None)
     card.setdefault("talk_surface_count", 0)
-    if recently_dismissed(str(card.get("dedup_key") or "")):
+    if kind == "proposal" and recently_dismissed(str(card.get("dedup_key") or "")):
         return None
 
     def update():
@@ -152,10 +158,11 @@ def _submit_card(entry: dict, kind: str, path: Path | None = None) -> str | None
         dkey = str(card.get("dedup_key") or "").strip()
         art = _norm_artifact(card.get("artifact"))
         for idx, r in enumerate(items):
-            if kind_of(r) != "proposal":
-                continue
-            if src and r.get("source_task_id") == src:
+            r_kind = kind_of(r)
+            if src and r.get("source_task_id") == src and (r_kind == kind or (kind == "proposal" and r_kind == "ask")):
                 return None
+            if r_kind != kind:
+                continue
             r_dkey = str(r.get("dedup_key") or "").strip()
             r_art = _norm_artifact(r.get("artifact"))
             if (dkey and r_dkey == dkey) or (art and r_art == art):
@@ -212,6 +219,43 @@ def dismiss_matching_proposals(
 def submit_proposal(entry: dict, path: Path | None = None) -> str | None:
     """Queue a proposal card; None when deduplicated by open source_task_id or a recent dismiss."""
     return _submit_card(entry, "proposal", path)
+
+
+def submit_notice(entry: dict, path: Path | None = None) -> str | None:
+    """Queue an informational notice (no answer required); stays in Remind until marked seen."""
+    return _submit_card(entry, "notice", path)
+
+
+def clear_kind(kind: str, *, decision: str, path: Path | None = None) -> int:
+    """Remove all open items of a given kind ('proposal' or 'notice') and log each decision."""
+    if kind not in ("proposal", "notice"):
+        raise ValueError("clear_kind only supports proposal or notice")
+    target = path or asks_path()
+    decided_at = now_iso()
+
+    def update():
+        items = read_raw_asks(target)
+        kept, cleared = [], []
+        for r in items:
+            if kind_of(r) == kind:
+                cleared.append(r)
+            else:
+                kept.append(r)
+        for r in cleared:
+            append_proposal_decision({
+                "id": r.get("id") or "",
+                "decision": decision,
+                "kind": kind,
+                "dedup_key": r.get("dedup_key") or "",
+                "source_task_id": r.get("source_task_id") or "",
+                "room": r.get("room") or "",
+                "decided_at": decided_at,
+            }, target.with_name("proposal-decisions.jsonl"))
+        if cleared:
+            save_asks(kept, target)
+        return len(cleared)
+
+    return with_asks_lock(target, update)
 
 
 def update_ask(ask_id: str, fn, path: Path | None = None) -> dict | None:
