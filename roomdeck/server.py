@@ -1367,9 +1367,14 @@ class Handler(BaseHTTPRequestHandler):
                 watch_end(session)
 
 
+class DeckHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # The stdlib default of 5 drops connections during parallel page loads.
+    request_queue_size = 128
+
+
 def main(first_room=False):
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    server.daemon_threads = True
+    server = DeckHTTPServer((HOST, PORT), Handler)
     with server:
         if first_room and not room.sessions():
             room.open_first_shell()

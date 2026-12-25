@@ -267,14 +267,22 @@ class ChatView {
     }, { passive: true });
     this.log.addEventListener('scroll', () => {
       const dist = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight;
-      if (!this._suppressScrollDetect && this.log.scrollTop < this._lastScrollTop) {
-        this._userScrolledUp = true;
-      } else if (dist <= 1) {
+      // Check bottom proximity before downward delta so layout shrink clamping stays pinned.
+      if (dist <= 1) {
         this._userScrolledUp = false;
+      } else if (!this._suppressScrollDetect && this.log.scrollTop < this._lastScrollTop) {
+        this._userScrolledUp = true;
       }
       this._lastScrollTop = this.log.scrollTop;
       this.pane?.updateLatestBtn?.(!this.atEnd());
     });
+    if (typeof ResizeObserver !== 'undefined') {
+      this._logResizeObserver = new ResizeObserver(() => this._keepPinnedOrSyncLatest());
+      this._logResizeObserver.observe(this.log);
+    }
+    if (typeof document !== 'undefined' && document.fonts?.ready?.then) {
+      document.fonts.ready.then(() => this._keepPinnedOrSyncLatest());
+    }
     this.log.addEventListener('click', e => {
       const fileBtn = e.target.closest('.file-url-link');
       if (fileBtn && fileBtn.dataset.fileUrl) { this.openLocalFile(fileBtn.dataset.fileUrl); return; }
@@ -1400,6 +1408,15 @@ class ChatView {
     this._lastScrollTop = this.log.scrollTop;
     this._suppressScrollDetect = false;
     this.pane?.updateLatestBtn?.(false);
+  }
+
+  _keepPinnedOrSyncLatest() {
+    if (!this.log || this.node?.hidden || !this.count) return;
+    if (!this._userScrolledUp) {
+      this.scrollToEnd();
+    } else {
+      this.pane?.updateLatestBtn?.(!this.atEnd());
+    }
   }
 
   add(events) {
