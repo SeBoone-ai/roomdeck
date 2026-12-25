@@ -732,7 +732,7 @@ class Pane {
   sendView() {
     this.fsVal.textContent = this.fontSize();
     if (!this.frameEl || !this.deck.gkBase) return;
-    this.frameEl.contentWindow.postMessage({ type: 'roomdeck-view', fontSize: this.fontSize(), theme: gkTheme() },
+    this.frameEl.contentWindow.postMessage({ type: 'roomdeck-view', fontSize: this.fontSize(), theme: resolveThemeName(currentTheme()) },
       new URL(this.deck.gkBase).origin);
   }
 
@@ -1073,7 +1073,7 @@ class Pane {
     this.frameEl.setAttribute('referrerpolicy', 'no-referrer');
     if (!this.frameEl.src.startsWith(entry.url + '&')) {
       this.frameEl.onload = () => { this.sendView(); this.deck.loadGkSummary(); };
-      this.frameEl.src = `${entry.url}&fontSize=${this.fontSize()}&theme=${gkTheme()}`;
+      this.frameEl.src = `${entry.url}&fontSize=${this.fontSize()}&theme=${resolveThemeName(currentTheme())}`;
     }
         this.syncCommands();
     this.deck.changed();

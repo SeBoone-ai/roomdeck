@@ -38,41 +38,46 @@ const ctx = vm.createContext({{
   addEventListener: () => {{}},
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
-const t = vm.runInContext('({{ THEMES, applyTheme, gkTheme }})', ctx);
+const t = vm.runInContext('({{ THEMES, LEGACY_THEMES, resolveThemeName, applyTheme }})', ctx);
 
-const expected = ['navy', 'light', 'black', 'tokyo', 'mocha', 'nord', 'solarized', 'paper'];
+const expected = ['cursor-dark', 'vscode-dark', 'navy', 'tokyo', 'mocha', 'nord', 'light', 'paper'];
 assert.deepEqual(Object.keys(t.THEMES), expected);
 for (const k of expected) {{
-  assert.equal(t.THEMES[k].palette.length, 16, `${{k}} palette length`);
+  const th = t.THEMES[k];
+  assert.equal(th.palette.length, 16, `${{k}} palette length`);
+  for (const field of ['surfaceSide', 'surfacePane', 'surfaceElevated', 'surfaceCode', 'frame', 'line', 'borderSubtle', 'mutedFg', 'codeFg', 'bubbleUser', 'accent', 'accentFg', 'ok', 'warn', 'danger', 'dangerFg', 'approval']) {{
+    assert.ok(th[field], `${{k}}.${{field}} missing`);
+  }}
 }}
+
+assert.equal(t.resolveThemeName(null), 'cursor-dark');
+assert.equal(t.resolveThemeName('black'), 'cursor-dark');
+assert.equal(t.resolveThemeName('solarized'), 'navy');
+assert.equal(t.resolveThemeName('vscode-dark'), 'vscode-dark');
 
 const paper = t.THEMES.paper;
 assert.equal(paper.colorScheme, 'light');
-for (const k of ['frame', 'line', 'c8bg', 'inactiveBg', 'inactiveFilter', 'muted', 'dim', 'accent', 'ok', 'warn', 'danger', 'approval']) {{
-  assert.ok(paper[k], `paper.${{k}} missing`);
-}}
-assert.equal(paper.inactiveFilter, 'none');
+assert.equal(t.THEMES.light.colorScheme, 'light');
 
 t.applyTheme('paper');
 assert.equal(docEl.style.colorScheme, 'light');
-assert.equal(props.get('--bg'), '#fbf7ef');
-assert.equal(props.get('--c8bg'), '#e5dccb');
-assert.equal(props.get('--inactive-filter'), 'none');
-assert.equal(props.get('--c15'), '#1a1714');
+assert.equal(props.get('--bg'), '#faf6ee');
+assert.equal(props.get('--surface-side-x'), '#efe9dd');
+assert.equal(props.get('--c8bg'), '#e6dccb');
+assert.equal(props.get('--c15'), '#14110e');
 
-t.applyTheme('tokyo');
+t.applyTheme('cursor-dark');
 assert.equal(docEl.style.colorScheme, 'dark');
-assert.equal(props.get('--bg'), '#1a1b26');
+assert.equal(props.get('--bg'), '#1a1a1a');
+assert.equal(props.get('--surface-side-x'), '#141414');
+assert.equal(props.get('--surface-pane-x'), '#1a1a1a');
+assert.equal(props.get('--surface-elevated-x'), '#232323');
+assert.equal(props.get('--surface-code-x'), '#141414');
 assert.equal(props.has('--c8bg'), false);
 
-assert.equal(t.gkTheme('paper'), 'light');
-assert.equal(t.gkTheme('light'), 'light');
-assert.equal(t.gkTheme('black'), 'black');
-assert.equal(t.gkTheme('tokyo'), 'navy');
-assert.equal(t.gkTheme('mocha'), 'navy');
-assert.equal(t.gkTheme('nord'), 'navy');
-assert.equal(t.gkTheme('solarized'), 'navy');
-assert.equal(t.gkTheme('navy'), 'navy');
+t.applyTheme('black');
+assert.equal(props.get('--bg'), '#1a1a1a');
+assert.equal(props.get('--surface-side-x'), '#141414');
 """)
 
     def run_pane_test(self, script):
