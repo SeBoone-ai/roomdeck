@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 import fcntl
 import json
 import logging
+import math
 import os
 import re
 import time
@@ -200,11 +201,20 @@ def _run_idle_handover_hook(rooms_list: list[dict[str, Any]], *, now: float, dry
     return idle_handover.run_pass(rooms_list, now=now, dry_run=dry_run)
 
 
-def _is_conductor_managed_room(r_info: dict[str, Any], historical_routed_rooms: set[str]) -> bool:
-    """True only for work rooms owned by conductor or previously routed in topics/traffic."""
-    if str(r_info.get("parent") or "").strip() == room.CONDUCTOR:
-        return True
-    return r_info.get("name") in historical_routed_rooms
+def _parse_created_epoch(raw: Any) -> float | None:
+    """Parse tmux session_created (str or numeric epoch seconds) strictly inside the done-settle guard."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) and val > 0 else None
+
+
+def _is_conductor_managed_room(r_info: dict[str, Any]) -> bool:
+    """True only for work rooms opened by conductor (@room_parent == conductor)."""
+    return str(r_info.get("parent") or "").strip() == room.CONDUCTOR
 
 
 def step(*, force: bool = False, dry_run: bool = False, now: float | None = None) -> dict[str, Any]:
@@ -273,7 +283,8 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
 
         # 3. Settle completed work-room RPT done reports with close=request.
         # Only settle when traffic[key] is currently unreleased, assigned to src, and the report is
-        # at least as new as the live room's creation timestamp (prevents closing a recycled room).
+        # at least as new as both the job's route timestamp and the live room's creation timestamp
+        # (prevents closing a recycled or re-routed room on a stale report).
         traffic = topics.read_json(topics.folder() / "traffic", {})
         if not isinstance(traffic, dict):
             traffic = {}
@@ -293,18 +304,16 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                 job = traffic.get(key)
                 if not isinstance(job, dict) or job.get("released") or job.get("room") != src:
                     continue
+                rep_ts = _parse_iso_epoch(rep.get("ts"))
+                job_at = _parse_iso_epoch(job.get("at"))
+                if rep_ts is not None and job_at is not None and rep_ts < job_at:
+                    continue
                 r_info = by_name.get(src)
                 if r_info:
                     if r_info.get("open_turn") or r_info.get("pending_action"):
                         continue
-                    rep_ts = _parse_iso_epoch(rep.get("ts"))
-                    room_created = r_info.get("created")
-                    if (
-                        rep_ts is not None
-                        and isinstance(room_created, (int, float))
-                        and room_created > 0
-                        and rep_ts < float(room_created)
-                    ):
+                    room_created = _parse_created_epoch(r_info.get("created"))
+                    if rep_ts is not None and room_created is not None and rep_ts < room_created:
                         continue
                 if not dry_run:
                     try:
@@ -324,7 +333,8 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                 result["done_settled"].append(key)
 
         # 4. Reap orphaned idle conductor-managed work rooms not bound to any active job.
-        # User-opened rooms (not parented to conductor and never routed via topics/traffic) are untouched.
+        # Only rooms opened by conductor (@room_parent == "conductor") are eligible;
+        # user-opened rooms are untouched even if they reuse a previously routed room name.
         traffic = topics.read_json(topics.folder() / "traffic", {})
         if not isinstance(traffic, dict):
             traffic = {}
@@ -333,17 +343,12 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
             for v in traffic.values()
             if isinstance(v, dict) and not v.get("released") and v.get("room")
         }
-        historical_routed_rooms = {
-            str(v.get("room") or "")
-            for v in traffic.values()
-            if isinstance(v, dict) and v.get("room")
-        }
         threshold = orphan_idle_seconds()
         for r_info in list(by_name.values()):
             name = r_info["name"]
             if not is_work_room(name) or name in active_rooms:
                 continue
-            if not _is_conductor_managed_room(r_info, historical_routed_rooms):
+            if not _is_conductor_managed_room(r_info):
                 continue
             if r_info.get("open_turn") or r_info.get("pending_action"):
                 continue
