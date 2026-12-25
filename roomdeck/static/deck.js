@@ -14,7 +14,6 @@ function roomDetail(name, label) {
 
 const isPersonalWorkRoom = name => /^room-[1-9][0-9]?$/.test(name);
 const COMMAND_TEXT = { progress: 'Status update?', compact: '/compact', wrapup: 'Wrap up this session' };
-const INTERCOM_READERS = new Set(['main']);
 const THREAD_STATUS_LABELS = { waiting: 'Waiting', acked: 'In progress', handed: 'Handed off', answered: 'Answered', noted: 'Noted', quarantined: 'Invalid' };
 const threadStatusLabel = t => t?.status_label || THREAD_STATUS_LABELS[t?.status] || t?.status || '';
 const ICONS = {
@@ -281,14 +280,14 @@ class Pane {
     this.select = el('select', 'room-select');
     this.cwd = el('span', 'cwd');
     this.err = el('span', 'err');
-    this.latestBtn = iconButton(ICONS.down, '最新へ', '最新へ', 'icon-btn pane-latest-btn');
+    this.latestBtn = iconButton(ICONS.down, 'Jump to latest', 'Jump to latest', 'icon-btn pane-latest-btn');
     this.latestBtn.hidden = true;
     this.latestBtn.onclick = () => {
       if (this.gk) this.postGk({ type: 'roomdeck-command', command: 'scroll-latest' });
       else if (this.chat && !this.chat.node.hidden) this.chat.scrollToEnd();
       else { this._userScrolledUp = false; this.screen.scrollTop = this.screen.scrollHeight; this.updateLatestBtn(false); }
     };
-    this.arrows = [['up', ICONS.splitUp, '上に分割'], ['down', ICONS.splitDown, '下に分割'], ['left', ICONS.splitLeft, '左に分割'], ['right', ICONS.splitRight, '右に分割']].map(([dir, icon, label]) => {
+    this.arrows = [['up', ICONS.splitUp, 'Split up'], ['down', ICONS.splitDown, 'Split down'], ['left', ICONS.splitLeft, 'Split left'], ['right', ICONS.splitRight, 'Split right']].map(([dir, icon, label]) => {
       const b = iconButton(icon, label, label, 'icon-btn split-btn');
       b.onclick = () => this.deck.split(this, dir);
       return b;
@@ -299,7 +298,7 @@ class Pane {
     this.gkBrowserBtn.rel = 'noopener';
     this.gkBrowserBtn.title = 'Browser';
     this.gkBrowserBtn.setAttribute('aria-label', 'Browser');
-    this.gkBrowserBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.browser}</svg>`;
+    this.gkBrowserBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.browser}</svg>`;
     this.gkBrowserBtn.hidden = true;
     this.gkMode = null;
     this.gkCli = '';
@@ -309,21 +308,20 @@ class Pane {
     this.stateBadge = el('span', 'state-badge');
     this.stateBadge.hidden = true;
     this.smaller = el('button', 'size-btn', '−');
-    this.smaller.title = '文字を小さく';
-    this.smaller.setAttribute('aria-label', '文字を小さく');
+    this.smaller.title = 'Smaller text';
+    this.smaller.setAttribute('aria-label', 'Smaller text');
     this.bigger = el('button', 'size-btn', '＋');
-    this.bigger.title = '文字を大きく';
-    this.bigger.setAttribute('aria-label', '文字を大きく');
+    this.bigger.title = 'Larger text';
+    this.bigger.setAttribute('aria-label', 'Larger text');
     this.fsVal = el('span', 'fs-val', String(baseFs()));
     this.fsGroup = el('span', 'fs-group');
     this.fsGroup.append(this.smaller, this.fsVal, this.bigger);
-    this.hideBtn = iconButton(ICONS.close, '画面から外す（ルームは動き続ける）', '画面から外す', 'hide-btn');
-    this.closeBtn = iconButton(ICONS.power, 'セッションを終了する', 'セッションを終了する', 'icon-btn close-btn danger');
-    this.intercomBtn = iconButton(ICONS.headphones, 'インカム確認');
+    this.hideBtn = iconButton(ICONS.close, 'Hide pane (room keeps running)', 'Hide pane', 'hide-btn');
+    this.closeBtn = iconButton(ICONS.power, 'Close session', 'Close session', 'icon-btn close-btn danger');
     const topicSpecs = {
-      new: [ICONS.plus, '新しい話題 (new)', '新しい話題'],
-      pass: [ICONS.skipNext, '次へ送る (pass)', '次へ送る'],
-      pend: [ICONS.pause, '保留にする (pend)', '保留にする'],
+      new: [ICONS.plus, 'New topic (new)', 'New topic'],
+      pass: [ICONS.skipNext, 'Pass to conductor (pass)', 'Pass to conductor'],
+      pend: [ICONS.pause, 'Hold topic (pend)', 'Hold topic'],
     };
     this.topicButtons = ['new', 'pass', 'pend'].map(action => {
       const [paths, title, aria] = topicSpecs[action];
@@ -352,7 +350,7 @@ class Pane {
     this.navKeys.append(this.navBackBtn);
     this.bottomBar = typeof createRoomBottomBar === 'function'
       ? createRoomBottomBar({
-          extraControls: [...this.topicButtons, this.intercomBtn, this.navToggleBtn, this.navKeys],
+          extraControls: [...this.topicButtons, this.navToggleBtn, this.navKeys],
           onCompact: () => this.command('compact'),
           onProgress: () => this.command('progress'),
           onWrapup: () => this.command('wrapup'),
@@ -368,10 +366,10 @@ class Pane {
       this.wrapupBtn = this.bottomBar.wrapupBtn;
       this.answersChatBtn = this.bottomBar.viewBtn;
     } else {
-      this.progressBtn = iconButton(ICONS.progress, '進捗は？', '進捗は？', 'icon-btn');
+      this.progressBtn = iconButton(ICONS.progress, 'Status update?', 'Status update?', 'icon-btn');
       this.compactBtn = iconButton(ICONS.compress, 'Compact', 'Compact', 'icon-btn');
-      this.wrapupBtn = iconButton(ICONS.moon, 'おつかれさま（終了）', 'おつかれさま', 'icon-btn wrapup');
-      this.answersChatBtn = iconButton(ICONS.chat, 'チャット画面に切り替え', 'チャット画面に切り替え', 'icon-btn answers-chat-btn is-active');
+      this.wrapupBtn = iconButton(ICONS.moon, 'Wrap up session', 'Wrap up session', 'icon-btn wrapup');
+      this.answersChatBtn = iconButton(ICONS.chat, 'Switch to chat view', 'Switch to chat view', 'icon-btn answers-chat-btn is-active');
       this.answersFooterGroup = el('span', 'footer-icon-group');
       this.answersFooterGroup.append(this.compactBtn, this.progressBtn, this.wrapupBtn, this.answersChatBtn);
       this.answers = el('div', 'answers pane-footer');
@@ -383,11 +381,11 @@ class Pane {
         const label = word === 'yes' ? 'YES' : word === 'no' ? 'No' : word;
         const b = el('button', word === 'yes' || word === 'no' ? 'choice-yn' : 'choice-num', label);
         b.dataset.word = word;
-        b.title = word === 'yes' ? 'はい (Y)' : word === 'no' ? 'いいえ (N)' : word;
+        b.title = word === 'yes' ? 'Yes (Y)' : word === 'no' ? 'No (N)' : word;
         if (word === 'yes' || word === 'no') this.choices.append(b);
         else this.choiceNumGroup.append(b);
       }
-      this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.intercomBtn, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
+      this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
     }
     this.tabSpacer = el('span', 'tab-spacer');
     this.tab.append(this.latestBtn, this.menuBtn, this.stateDot, this.select, this.cliBadge, this.stateBadge, this.cwd, this.err, this.tabSpacer, this.gkBrowserBtn, this.fsGroup, ...this.arrows, this.hideBtn, this.closeBtn);
@@ -404,15 +402,15 @@ class Pane {
     this.menuSlot = el('div', 'menu-slot');
     this.menuSlot.hidden = true;
     this.toastEl = el('div', 'toast');
-    this.toastEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-    this.toastEl.setAttribute('aria-label', 'コピーしました');
+    this.toastEl.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    this.toastEl.setAttribute('aria-label', 'Copied');
     this.answers.hidden = true;
     this.chat = typeof ChatView !== 'undefined' ? new ChatView(this) : null;
     this.pickerPending = null;
     this.returnChatBar = el('div', 'picker-return-bar');
     this.returnChatBar.hidden = true;
-    const returnText = el('span', 'picker-return-text', 'ピッカー操作中');
-    const returnBtn = iconButton(ICONS.chat, 'チャットへ戻る', 'チャットへ戻る', 'icon-btn picker-return-btn');
+    const returnText = el('span', 'picker-return-text', 'Using terminal picker');
+    const returnBtn = iconButton(ICONS.chat, 'Back to chat', 'Back to chat', 'icon-btn picker-return-btn');
     returnBtn.type = 'button';
     returnBtn.onclick = () => { this.pickerPending = null; this.setChatPref('chat'); };
     this.returnChatBar.append(returnText, returnBtn);
@@ -482,12 +480,11 @@ class Pane {
     this.bigger.onclick = () => (this.isMenuPane ? this.deck.setSideFont(this.deck.sideFontSize() + 1) : this.setFont(this.fontSize() + 1));
     this.hideBtn.onclick = () => this.deck.removePane(this);
     this.closeBtn.onclick = () => this.closeRoom();
-    this.intercomBtn.onclick = () => this.command('intercom');
     if (!this.bottomBar) {
       this.progressBtn.onclick = () => this.command('progress');
       this.compactBtn.onclick = () => this.command('compact');
       if (typeof guardTwoStepButton === 'function') {
-        guardTwoStepButton(this.wrapupBtn, () => this.command('wrapup'), { armedLabel: 'もう一度押しておつかれさまを送信' });
+        guardTwoStepButton(this.wrapupBtn, () => this.command('wrapup'), { armedLabel: 'Press again to wrap up session' });
       } else {
         this.wrapupBtn.onclick = () => this.command('wrapup');
       }
@@ -998,7 +995,6 @@ class Pane {
     const showTopics = split && this.room === 'main';
     for (const button of this.topicButtons || []) button.hidden = !showTopics;
     this.answers.classList.toggle('with-topics', showTopics);
-    if (this.intercomBtn) this.intercomBtn.hidden = split && !this.gk ? target !== 'conductor' : !INTERCOM_READERS.has(target);
     this.navToggleBtn.hidden = !target || inChat;
     if (this.closeBtn) this.closeBtn.hidden = this.gk ? !isGkWorkRoomName(this.gk) : !isPersonalWorkRoom(this.room);
     if (!target) this.setNavMode(false);

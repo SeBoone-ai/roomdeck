@@ -521,7 +521,7 @@ function createRoomBottomBar({
       b.className = word === 'yes' || word === 'no' ? 'choice-yn' : 'choice-num';
       b.textContent = word === 'yes' ? 'YES' : word === 'no' ? 'No' : word;
       b.dataset.word = word;
-      b.title = word === 'yes' ? 'はい (Y)' : word === 'no' ? 'いいえ (N)' : word;
+      b.title = word === 'yes' ? 'Yes (Y)' : word === 'no' ? 'No (N)' : word;
       if (word === 'yes' || word === 'no') choices.append(b);
       else choiceNumGroup.append(b);
     }
@@ -534,10 +534,10 @@ function createRoomBottomBar({
   if (!footerGroup) {
     footerGroup = document.createElement('span');
     footerGroup.className = 'footer-icon-group';
-    compactBtn = chatButton('compress', '会話を圧縮', 'cb outer-foot-btn');
-    progressBtn = chatButton('progress', '進捗確認', 'cb outer-foot-btn');
-    wrapupBtn = chatButton('moon', 'お疲れ様', 'cb outer-foot-btn wrapup');
-    viewBtn = chatButton('term', 'ターミナル表示に切替', 'cb outer-foot-btn');
+    compactBtn = chatButton('compress', 'Compact conversation', 'cb outer-foot-btn');
+    progressBtn = chatButton('progress', 'Check progress', 'cb outer-foot-btn');
+    wrapupBtn = chatButton('moon', 'Wrap up session', 'cb outer-foot-btn wrapup');
+    viewBtn = chatButton('term', 'Switch to terminal view', 'cb outer-foot-btn');
     footerGroup.append(compactBtn, progressBtn, wrapupBtn, viewBtn);
   }
   if (!el) {
@@ -555,7 +555,7 @@ function createRoomBottomBar({
   if (onCompact && compactBtn) compactBtn.onclick = onCompact;
   if (onProgress && progressBtn) progressBtn.onclick = onProgress;
   if (onWrapup && wrapupBtn) {
-    guardTwoStepButton(wrapupBtn, onWrapup, { armedLabel: 'もう一度押しておつかれさまを送信' });
+    guardTwoStepButton(wrapupBtn, onWrapup, { armedLabel: 'Press again to wrap up session' });
   }
   if (onToggleView && viewBtn) viewBtn.onclick = onToggleView;
 
@@ -565,7 +565,7 @@ function createRoomBottomBar({
     if (viewBtn) {
       viewBtn.classList.toggle('answers-chat-btn', !isChat);
       viewBtn.classList.toggle('is-active', !isChat);
-      const label = isChat ? 'ターミナル表示に切替' : 'チャット表示に切替';
+      const label = isChat ? 'Switch to terminal view' : 'Switch to chat view';
       viewBtn.title = label;
       viewBtn.setAttribute('aria-label', label);
       const ico = chatIcon(isChat ? 'term' : 'chat');
