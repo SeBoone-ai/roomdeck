@@ -804,6 +804,8 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 .usage-fold-btn { background: none; border: 0; color: var(--muted); font-size: var(--fs-xs, 11px); cursor: pointer; padding: 2px 4px; }
 .usage-fold-btn:hover { color: var(--fg); }
 #usage-sec.is-folded { height: auto !important; min-height: 0 !important; flex: 0 0 auto; }
+#usage-sec.is-folded #usage { height: auto !important; min-height: 0 !important; }
+#usage-sec.is-folded + #usage-resizer { display: none; }
 .seen-notices-toggle { background: none; border: 0; color: var(--muted); font-size: var(--fs-xs, 11px); cursor: pointer; padding: 0; text-align: left; }
 .seen-notices-toggle:hover { color: var(--fg); }
 .seen-notice-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

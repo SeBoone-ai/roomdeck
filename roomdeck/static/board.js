@@ -80,19 +80,31 @@
     }
     filter.value = state.projects.some(p => p.id === prev) ? prev : '';
 
+    const taskDlg = $('tb-task-dialog');
     const tfProj = $('tf-project');
-    tfProj.textContent = '';
-    tfProj.appendChild(new Option('(No project)', ''));
-    for (const p of state.projects) {
-      tfProj.appendChild(new Option(p.name, p.id));
-    }
-    if (state.projectFilter) tfProj.value = state.projectFilter;
-
+    const prevProj = tfProj.value;
     const tfParent = $('tf-parent');
-    tfParent.textContent = '';
-    tfParent.appendChild(new Option('(Top-level task)', ''));
-    for (const t of state.tasks) {
-      if (!t.parent_id) tfParent.appendChild(new Option(t.title, t.id));
+    const prevParent = tfParent.value;
+    if (!taskDlg || !taskDlg.open) {
+      tfProj.textContent = '';
+      tfProj.appendChild(new Option('(No project)', ''));
+      for (const p of state.projects) {
+        tfProj.appendChild(new Option(p.name, p.id));
+      }
+      if (prevProj && state.projects.some(p => p.id === prevProj)) {
+        tfProj.value = prevProj;
+      } else if (state.projectFilter) {
+        tfProj.value = state.projectFilter;
+      }
+
+      tfParent.textContent = '';
+      tfParent.appendChild(new Option('(Top-level task)', ''));
+      for (const t of state.tasks) {
+        if (!t.parent_id) tfParent.appendChild(new Option(t.title, t.id));
+      }
+      if (prevParent && state.tasks.some(t => t.id === prevParent)) {
+        tfParent.value = prevParent;
+      }
     }
   }
 
@@ -186,6 +198,12 @@
       const data = await apiGet(`api/board/task?id=${encodeURIComponent(taskId)}`);
       state.selectedTask = data.task;
       renderDetail();
+      if (window.matchMedia && window.matchMedia('(max-width: 760px)').matches) {
+        const detailEl = $('tb-detail');
+        if (detailEl && detailEl.scrollIntoView) {
+          detailEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
     } catch (err) {
       showError(err.message);
     }

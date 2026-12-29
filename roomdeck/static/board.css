@@ -89,6 +89,7 @@ html, body {
 .tb-btn {
   cursor: pointer;
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .tb-btn:hover {
@@ -97,7 +98,7 @@ html, body {
 
 .tb-btn.primary {
   background: var(--tb-accent);
-  color: #0b1220;
+  color: var(--accent-fg, #ffffff);
   border-color: transparent;
   font-weight: 600;
 }
@@ -228,6 +229,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  scroll-margin-top: 96px;
 }
 
 .tb-empty {
@@ -306,7 +308,7 @@ html, body {
 }
 
 .tb-link {
-  color: var(--tb-accent);
+  color: #93c5fd;
   text-decoration: none;
   word-break: break-all;
 }
@@ -358,14 +360,34 @@ html, body {
     border-bottom: 1px solid var(--tb-border);
   }
   .tb-header {
-    padding: 10px 12px;
+    padding: 8px 12px;
+    gap: 6px 8px;
+  }
+  .tb-brand {
+    flex: 1 1 auto;
+    min-width: 0;
   }
   .tb-controls {
-    width: 100%;
+    display: contents;
   }
   .tb-controls select {
+    order: 3;
     flex: 1 1 140px;
     min-width: 0;
+  }
+  .tb-toggle {
+    order: 4;
+    white-space: nowrap;
+  }
+  #tb-new-project-btn {
+    order: 1;
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  #tb-new-task-btn {
+    order: 2;
+    padding: 5px 10px;
+    font-size: 13px;
   }
   .tb-row.is-child {
     margin-left: 14px;

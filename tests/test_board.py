@@ -160,6 +160,101 @@ class TaskBoardTests(unittest.TestCase):
                 asks = json.loads((state_dir / "asks.json").read_text(encoding="utf-8"))
                 self.assertEqual(asks[0]["source_task_id"], "task_abc123")
 
+    def test_f2_dialog_selects_preserved_across_refresh_and_f3_f4_f5_guards(self):
+        board_js = (ROOT / "roomdeck/static/board.js").read_text(encoding="utf-8")
+        board_css = (ROOT / "roomdeck/static/board.css").read_text(encoding="utf-8")
+        deck_css = (ROOT / "roomdeck/static/deck.css").read_text(encoding="utf-8")
+
+        # F2: board.js skips rebuilding dialog selects while dialog is open and restores values
+        self.assertIn("if (!taskDlg || !taskDlg.open)", board_js)
+        self.assertIn("const prevProj = tfProj.value;", board_js)
+        self.assertIn("const prevParent = tfParent.value;", board_js)
+
+        # Verify in Node VM that open dialog keeps chosen values across refresh
+        node_script = """
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+
+function makeSelect(val = '') {
+  return {
+    value: val,
+    options: [],
+    set textContent(v) { this.options = []; },
+    appendChild(opt) { this.options.push(opt); },
+  };
+}
+const nodes = {
+  'tb-project-filter': makeSelect(''),
+  'tf-project': makeSelect('p2'),
+  'tf-parent': makeSelect('t1'),
+  'tb-task-dialog': { open: true },
+  'tb-summary': { set textContent(v) {}, appendChild() {} },
+  'tb-task-list': { set textContent(v) {}, appendChild() {} },
+  'tb-error': { textContent: '', hidden: true },
+  'tb-show-done': { onchange: null },
+  'tb-new-task-btn': { onclick: null },
+  'tf-cancel': { onclick: null },
+  'tb-task-form': { onsubmit: null, reset() {} },
+  'tb-new-project-btn': { onclick: null },
+  'pf-cancel': { onclick: null },
+  'tb-project-form': { onsubmit: null, reset() {} },
+};
+let refreshCount = 0;
+const ctx = vm.createContext({
+  document: {
+    hidden: false,
+    getElementById: id => nodes[id] || null,
+    createElement: tag => ({ tag, className: '', textContent: '', appendChild() {}, append() {} }),
+  },
+  window: { matchMedia: () => ({ matches: false }) },
+  Option: class { constructor(text, value) { this.text = text; this.value = value; } },
+  URL,
+  URLSearchParams,
+  fetch: async () => {
+    refreshCount++;
+    return {
+      ok: true,
+      json: async () => ({
+        projects: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }],
+        tasks: [{ id: 't1', parent_id: '', title: 'Root', computed_state: 'idle' }],
+        rooms: [],
+      }),
+    };
+  },
+  setInterval: () => 0,
+  setTimeout: () => 0,
+  location: { assign() {} },
+  sessionStorage: { setItem() {} },
+  navigator: {},
+});
+const src = fs.readFileSync(process.argv[1], 'utf8');
+vm.runInContext(src, ctx);
+await new Promise(r => setImmediate(r));
+assert.equal(refreshCount >= 1, true);
+assert.equal(nodes['tf-project'].value, 'p2');
+assert.equal(nodes['tf-parent'].value, 't1');
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", node_script, str(ROOT / "roomdeck/static/board.js")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"node failed:\n{proc.stdout}\n{proc.stderr}")
+
+        # F3: high-contrast foreground on primary buttons and links
+        self.assertIn("color: var(--accent-fg, #ffffff);", board_css)
+        self.assertIn("color: #93c5fd;", board_css)
+        # F4: folded Usage collapses inner #usage and hides resizer
+        self.assertIn("#usage-sec.is-folded #usage { height: auto !important;", deck_css)
+        self.assertIn("#usage-sec.is-folded + #usage-resizer { display: none; }", deck_css)
+        # F5: mobile scrollIntoView + scroll-margin-top
+        self.assertIn("detailEl.scrollIntoView(", board_js)
+        self.assertIn("scroll-margin-top:", board_css)
+        # F6: mobile compact 2-row header
+        self.assertIn("display: contents;", board_css)
+
 
 if __name__ == "__main__":
     unittest.main()
