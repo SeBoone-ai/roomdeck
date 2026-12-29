@@ -59,6 +59,113 @@ class V040GuardsTests(unittest.TestCase):
             resolved = topics.resolve_resume_dir(str(gone))
             self.assertEqual(pathlib.Path(resolved).resolve(), repo.resolve())
 
+    def test_p16_idle_handover_detects_real_transcript_timers_via_bind_info(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = pathlib.Path(tmp)
+            claude_log = state / "claude.jsonl"
+            claude_log.write_text(
+                json.dumps({
+                    "type": "assistant",
+                    "message": {
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "toolu_1",
+                            "name": "CronCreate",
+                            "input": {"cron": "*/5 * * * *", "prompt": "check"},
+                        }]
+                    },
+                }) + "\n" + json.dumps({
+                    "type": "user",
+                    "message": {
+                        "content": [{
+                            "type": "tool_result",
+                            "tool_use_id": "toolu_1",
+                            "content": "Scheduled job cron_abc123",
+                        }]
+                    },
+                }) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                idle_handover.detect_active_timers_in_transcript("claude", claude_log),
+                ["cron_abc123"],
+            )
+
+            # After CronDelete with matching id, timer is gone.
+            claude_log.write_text(
+                claude_log.read_text(encoding="utf-8") + json.dumps({
+                    "type": "assistant",
+                    "message": {
+                        "content": [{
+                            "type": "tool_use",
+                            "id": "toolu_2",
+                            "name": "CronDelete",
+                            "input": {"id": "cron_abc123"},
+                        }]
+                    },
+                }) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                idle_handover.detect_active_timers_in_transcript("claude", claude_log),
+                [],
+            )
+
+            # Re-create active agy schedule timer and verify run_pass skips via chat.bind_info (no metadata flag!)
+            agy_log = state / "agy.jsonl"
+            agy_log.write_text(
+                json.dumps({
+                    "name": "schedule",
+                    "id": "sched-99",
+                    "args": {"DurationSeconds": 600, "Prompt": "wake"},
+                    "timestamp": 1000.0,
+                }) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                idle_handover.detect_active_timers_in_transcript("agy", agy_log, now=1100.0),
+                ["sched-99"],
+            )
+            # Expired one-shot timer is not active.
+            self.assertEqual(
+                idle_handover.detect_active_timers_in_transcript("agy", agy_log, now=2000.0),
+                [],
+            )
+
+            with mock.patch.dict(os.environ, {"ROOMDECK_STATE": str(state), "ROOMDECK_IDLE_HANDOVER_CLOSE": "1"}), \
+                 mock.patch.object(idle_handover.chat, "bind_info", return_value={"cli": "agy", "path": str(agy_log)}):
+                tdir = topics.folder()
+                (tdir / "reports").mkdir(parents=True, exist_ok=True)
+                (tdir / "traffic").write_text(
+                    json.dumps({"J1": {"room": "room-1", "output": "out"}}),
+                    encoding="utf-8",
+                )
+                (tdir / "reports" / "J1-RPT.json").write_text(
+                    json.dumps({"summary": "park art=x close=keep"}),
+                    encoding="utf-8",
+                )
+                # Room dict has NO has_active_timer / active_timers / summary flag!
+                res = idle_handover.run_pass(
+                    [{"name": "room-1", "id": "id1", "idle_s": 9999, "state": "input"}],
+                    now=1100.0,
+                    dry_run=True,
+                )
+                self.assertEqual(res["requested"], [])
+                self.assertEqual(res["closed"], [])
+                self.assertEqual(res["skipped_timers"], ["room-1"])
+
+    def test_p11_folded_room_filter_keeps_working_waiting_open_crashed(self):
+        deck_js = (ROOT / "roomdeck/static/deck.js").read_text(encoding="utf-8")
+        for needle in (
+            "const isAttentionRoom =",
+            "grp.id === 'waiting'",
+            "shown.has(r.name)",
+            "r.state === 'failed'",
+            "r.state === 'crashed'",
+            "orderedWork.filter(isAttentionRoom)",
+        ):
+            self.assertIn(needle, deck_js)
+
     def test_p16_idle_handover_skips_room_with_active_timer(self):
         self.assertTrue(idle_handover.has_active_timer({"has_active_timer": True}))
         self.assertTrue(idle_handover.has_active_timer({"active_timers": ["t1"]}))

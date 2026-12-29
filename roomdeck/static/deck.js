@@ -3220,8 +3220,21 @@ const deck = {
       }
       view.appendChild(row);
       if (role === parentRole) {
+        const isAttentionRoom = ({ entry, grp }) => {
+          const r = entry.item;
+          return (
+            this.isRowWorking(r.name, r.state, waitingSet, askRooms)
+            || grp.id === 'master'
+            || grp.id === 'waiting'
+            || r.state === 'approval'
+            || waitingSet.has(r.name)
+            || shown.has(r.name)
+            || r.state === 'failed'
+            || r.state === 'crashed'
+          );
+        };
         const visibleChildren = isFolded
-          ? orderedWork.filter(({ entry }) => this.isRowWorking(entry.item.name, entry.item.state, waitingSet, askRooms))
+          ? orderedWork.filter(isAttentionRoom)
           : orderedWork;
         for (const { entry: { item: r, note }, grp } of visibleChildren) {
           view.appendChild(makeRoomRow(
