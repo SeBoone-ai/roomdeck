@@ -165,12 +165,15 @@ class TaskBoardTests(unittest.TestCase):
         board_css = (ROOT / "roomdeck/static/board.css").read_text(encoding="utf-8")
         deck_css = (ROOT / "roomdeck/static/deck.css").read_text(encoding="utf-8")
 
-        # F2: board.js skips rebuilding dialog selects while dialog is open and restores values
+        # F2: board.js skips rebuilding dialog selects while dialog is open,
+        # and resets project from state.projectFilter when dialog is closed (R2-C).
         self.assertIn("if (!taskDlg || !taskDlg.open)", board_js)
-        self.assertIn("const prevProj = tfProj.value;", board_js)
-        self.assertIn("const prevParent = tfParent.value;", board_js)
+        self.assertIn("tfProj.value = state.projectFilter && state.projects.some", board_js)
+        self.assertIn("tfParent.value = '';", board_js)
 
-        # Verify in Node VM that open dialog keeps chosen values across refresh
+        # Verify in Node VM:
+        # 1) open dialog keeps chosen values across refresh
+        # 2) closed dialog switches from filter A -> filter B -> open gives B
         node_script = """
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -234,6 +237,26 @@ await new Promise(r => setImmediate(r));
 assert.equal(refreshCount >= 1, true);
 assert.equal(nodes['tf-project'].value, 'p2');
 assert.equal(nodes['tf-parent'].value, 't1');
+
+// Now close dialog, filter by p1, refresh -> project becomes p1 and parent resets to ''
+nodes['tb-task-dialog'].open = false;
+nodes['tb-project-filter'].value = 'p1';
+nodes['tb-project-filter'].onchange({ target: { value: 'p1' } });
+await new Promise(r => setImmediate(r));
+assert.equal(nodes['tf-project'].value, 'p1');
+assert.equal(nodes['tf-parent'].value, '');
+
+// Switch filter from p1 to p2 -> project becomes p2
+nodes['tb-project-filter'].value = 'p2';
+nodes['tb-project-filter'].onchange({ target: { value: 'p2' } });
+await new Promise(r => setImmediate(r));
+assert.equal(nodes['tf-project'].value, 'p2');
+
+// Switch back to All projects -> project becomes ''
+nodes['tb-project-filter'].value = '';
+nodes['tb-project-filter'].onchange({ target: { value: '' } });
+await new Promise(r => setImmediate(r));
+assert.equal(nodes['tf-project'].value, '');
 """
         proc = subprocess.run(
             ["node", "--input-type=module", "-e", node_script, str(ROOT / "roomdeck/static/board.js")],

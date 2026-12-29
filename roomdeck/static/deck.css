@@ -806,6 +806,12 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 #usage-sec.is-folded { height: auto !important; min-height: 0 !important; flex: 0 0 auto; }
 #usage-sec.is-folded #usage { height: auto !important; min-height: 0 !important; }
 #usage-sec.is-folded + #usage-resizer { display: none; }
+#task-guide { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 6px 12px; background: var(--surface, #1d1f23); border-bottom: 1px solid var(--border, rgba(255, 255, 255, .12)); font-size: var(--fs-sm, 13px); }
+#task-guide[hidden] { display: none; }
+#task-guide #task-back { color: var(--fg); text-decoration: none; font-weight: 600; white-space: nowrap; }
+#task-guide #task-back:hover { text-decoration: underline; }
+#task-guide #task-hint { flex: 1 1 160px; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#task-guide #task-draft { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border, rgba(255, 255, 255, .18)); background: var(--surface-2, #262930); color: var(--fg); cursor: pointer; white-space: nowrap; }
 .seen-notices-toggle { background: none; border: 0; color: var(--muted); font-size: var(--fs-xs, 11px); cursor: pointer; padding: 0; text-align: left; }
 .seen-notices-toggle:hover { color: var(--fg); }
 .seen-notice-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

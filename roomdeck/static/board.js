@@ -82,29 +82,23 @@
 
     const taskDlg = $('tb-task-dialog');
     const tfProj = $('tf-project');
-    const prevProj = tfProj.value;
     const tfParent = $('tf-parent');
-    const prevParent = tfParent.value;
     if (!taskDlg || !taskDlg.open) {
       tfProj.textContent = '';
       tfProj.appendChild(new Option('(No project)', ''));
       for (const p of state.projects) {
         tfProj.appendChild(new Option(p.name, p.id));
       }
-      if (prevProj && state.projects.some(p => p.id === prevProj)) {
-        tfProj.value = prevProj;
-      } else if (state.projectFilter) {
-        tfProj.value = state.projectFilter;
-      }
+      tfProj.value = state.projectFilter && state.projects.some(p => p.id === state.projectFilter)
+        ? state.projectFilter
+        : '';
 
       tfParent.textContent = '';
       tfParent.appendChild(new Option('(Top-level task)', ''));
       for (const t of state.tasks) {
         if (!t.parent_id) tfParent.appendChild(new Option(t.title, t.id));
       }
-      if (prevParent && state.tasks.some(t => t.id === prevParent)) {
-        tfParent.value = prevParent;
-      }
+      tfParent.value = '';
     }
   }
 
