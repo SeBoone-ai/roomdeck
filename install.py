@@ -29,11 +29,16 @@ FILES = (
     "launch.ps1",
     "bin/deck-hook",
     "bin/roomdeck-ask",
+    "bin/roomdeck-board",
     "bin/roomdeck-conductor-step",
     "bin/roomdeck-room",
     "bin/roomdeck-topics",
     "roomdeck/__init__.py",
     "roomdeck/ask_store.py",
+    "roomdeck/board/__init__.py",
+    "roomdeck/board/api.py",
+    "roomdeck/board/state.py",
+    "roomdeck/board/store.py",
     "roomdeck/chat.py",
     "roomdeck/conductor_notices.py",
     "roomdeck/conductor_step.py",
@@ -47,6 +52,9 @@ FILES = (
     "roomdeck/chatlog/claude.py",
     "roomdeck/chatlog/codex.py",
     "roomdeck/static/index.html",
+    "roomdeck/static/board.html",
+    "roomdeck/static/board.js",
+    "roomdeck/static/board.css",
     "roomdeck/static/chat.js",
     "roomdeck/static/deck.js",
     "roomdeck/static/deck.css",
@@ -64,14 +72,19 @@ FILES = (
 )
 SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
 PRIOR_SKILL_HASHES = {
-    "roomdeck-talk": {"1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd"},
+    "roomdeck-talk": {
+        "1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd",
+        "ea925bfff8032ae9af6110ad5f5d6ff3ff042523b40e286956c49c97c8c81a33",
+    },
     "roomdeck-conductor": {
         "bee440557eef7898f5469af94505d970cedf5167bd36e778174dee5060c7beb1",
         "8237824b150b0c0f48e9c31df5a7e72bd15da5d42285c9df9d2e430d4af72a85",
+        "f3bb02d2e7cc6873adccaed1160b3bebf4e0e5523ab348e8f348d5d6e4874901",
     },
     "roomdeck-worker": {
         "2c7198b9686d7957ca61233185fb2ec8b3df13ea6c59c9502485ea6cea9b0486",
         "8bc14301573e76e350b5c6eabb4617bcba67eaaddf78e5741f030bcfb91058d6",
+        "9c2493c28dbbb658ff67134d0fc7497469abe1186de03dc1059bf6ef5e6a9602",
     },
 }
 

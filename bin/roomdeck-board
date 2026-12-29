@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""CLI for AI rooms and users to manage the bundled RoomDeck TaskBoard."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from roomdeck.board import is_enabled, store
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="roomdeck-board")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("projects")
+
+    p_add_proj = sub.add_parser("add-project")
+    p_add_proj.add_argument("name")
+    p_add_proj.add_argument("--description", default="")
+    p_add_proj.add_argument("--dir", dest="work_dir", default="")
+
+    p_add = sub.add_parser("add")
+    p_add.add_argument("title")
+    p_add.add_argument("--project", dest="project_id", default="")
+    p_add.add_argument("--parent", dest="parent_id", default="")
+    p_add.add_argument("--body", default="")
+    p_add.add_argument("--status", default="open")
+    p_add.add_argument("--priority", type=int, default=2)
+    p_add.add_argument("--waiting-on", default="")
+    p_add.add_argument("--done-criteria", default="")
+    p_add.add_argument("--remaining", action="append", default=[])
+    p_add.add_argument("--dir", dest="work_dir", default="")
+    p_add.add_argument("--link", dest="link_url", default="")
+    p_add.add_argument("--room", dest="room_name", default="")
+
+    p_ls = sub.add_parser("list")
+    p_ls.add_argument("--project", dest="project_id", default="")
+    p_ls.add_argument("--open-only", action="store_true")
+
+    p_show = sub.add_parser("show")
+    p_show.add_argument("task_id")
+
+    p_upd = sub.add_parser("update")
+    p_upd.add_argument("task_id")
+    p_upd.add_argument("--title")
+    p_upd.add_argument("--body")
+    p_upd.add_argument("--status")
+    p_upd.add_argument("--priority", type=int)
+    p_upd.add_argument("--waiting-on")
+    p_upd.add_argument("--done-criteria")
+    p_upd.add_argument("--remaining", action="append")
+    p_upd.add_argument("--dir", dest="work_dir")
+    p_upd.add_argument("--link", dest="link_url")
+    p_upd.add_argument("--room", dest="room_name")
+    p_upd.add_argument("--expected-version", type=int)
+
+    p_link = sub.add_parser("link")
+    p_link.add_argument("task_id")
+    p_link.add_argument("room_name")
+
+    p_note = sub.add_parser("note")
+    p_note.add_argument("task_id")
+    p_note.add_argument("body")
+
+    p_bak = sub.add_parser("backup")
+    p_bak.add_argument("--dest", default="")
+
+    args = parser.parse_args(argv)
+    if not is_enabled() and args.cmd != "backup":
+        print(json.dumps({"error": "taskboard is disabled in config.json"}))
+        return 2
+
+    try:
+        if args.cmd == "projects":
+            out = store.list_projects()
+        elif args.cmd == "add-project":
+            out = store.create_project(args.name, description=args.description, work_dir=args.work_dir)
+        elif args.cmd == "add":
+            out = store.create_task(
+                args.title,
+                project_id=args.project_id or None,
+                parent_id=args.parent_id or None,
+                body=args.body,
+                status=args.status,
+                priority=args.priority,
+                waiting_on=args.waiting_on,
+                done_criteria=args.done_criteria,
+                remaining=args.remaining,
+                work_dir=args.work_dir,
+                link_url=args.link_url,
+                room_name=args.room_name,
+            )
+        elif args.cmd == "list":
+            out = store.list_tasks(project_id=args.project_id or None, include_done=not args.open_only)
+        elif args.cmd == "show":
+            out = store.get_task(args.task_id)
+        elif args.cmd == "update":
+            fields = {}
+            for k in ("title", "body", "status", "priority", "waiting_on", "done_criteria", "remaining", "work_dir", "link_url", "room_name"):
+                v = getattr(args, k)
+                if v is not None:
+                    fields[k] = v
+            out = store.update_task(args.task_id, fields, expected_version=args.expected_version)
+        elif args.cmd == "link":
+            out = store.update_task(args.task_id, {"room_name": args.room_name})
+        elif args.cmd == "note":
+            out = store.add_note(args.task_id, args.body)
+        elif args.cmd == "backup":
+            dest = Path(args.dest) if args.dest else None
+            out = {"backup": str(store.backup_db(dest=dest))}
+        else:
+            return 2
+        print(json.dumps(out, ensure_ascii=True, indent=2))
+        return 0
+    except store.BoardError as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

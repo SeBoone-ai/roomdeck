@@ -799,3 +799,23 @@ button.danger { background: var(--danger); border-color: var(--danger); color: #
 .confirm-dlg-body { margin: 0 0 14px; font-size: var(--fs-md); line-height: 1.5; color: var(--muted); }
 .confirm-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .confirm-dlg-actions button { min-height: 32px; padding: 4px 14px; border-radius: var(--radius-md); font-size: var(--fs-md); }
+.action-cmd-preview { margin: 6px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--bg-2, rgba(0, 0, 0, .28)); border: 1px solid var(--border, rgba(255, 255, 255, .12)); font: 12px/1.45 var(--mono, monospace); white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; color: var(--fg); }
+.usage-head { display: flex; align-items: center; padding: 2px 4px; }
+.usage-fold-btn { background: none; border: 0; color: var(--muted); font-size: var(--fs-xs, 11px); cursor: pointer; padding: 2px 4px; }
+.usage-fold-btn:hover { color: var(--fg); }
+#usage-sec.is-folded { height: auto !important; min-height: 0 !important; flex: 0 0 auto; }
+#usage-sec.is-folded #usage { height: auto !important; min-height: 0 !important; }
+#usage-sec.is-folded + #usage-resizer { display: none; }
+#task-guide { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 6px 12px; background: var(--surface, #1d1f23); border-bottom: 1px solid var(--border, rgba(255, 255, 255, .12)); font-size: var(--fs-sm, 13px); }
+#task-guide[hidden] { display: none; }
+#task-guide #task-back { color: var(--fg); text-decoration: none; font-weight: 600; white-space: nowrap; }
+#task-guide #task-back:hover { text-decoration: underline; }
+#task-guide #task-hint { flex: 1 1 160px; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#task-guide #task-draft { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border, rgba(255, 255, 255, .18)); background: var(--surface-2, #262930); color: var(--fg); cursor: pointer; white-space: nowrap; }
+.seen-notices-toggle { background: none; border: 0; color: var(--muted); font-size: var(--fs-xs, 11px); cursor: pointer; padding: 0; text-align: left; }
+.seen-notices-toggle:hover { color: var(--fg); }
+.seen-notice-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.seen-notice-row { padding: 5px 8px; border-radius: var(--radius-sm, 6px); background: var(--surface-2, rgba(255, 255, 255, .04)); font-size: var(--fs-sm, 12px); color: var(--muted); cursor: pointer; }
+.seen-notice-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.seen-notice-detail { margin-top: 4px; color: var(--fg); white-space: pre-wrap; word-break: break-word; }
+

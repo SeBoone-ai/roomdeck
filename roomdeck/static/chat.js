@@ -445,6 +445,23 @@ class ChatView {
     }
   }
 
+  consumePendingDraft(room) {
+    if (!room) return;
+    const key = 'roomdeck-draft:' + room;
+    let draft = '';
+    try { draft = sessionStorage.getItem(key) || ''; } catch { return; }
+    if (!draft) return;
+    if (this.input && !this.input.value.trim()) {
+      this.input.value = draft;
+      if (typeof this.autosize === 'function') this.autosize();
+      else {
+        this.input.style.height = 'auto';
+        this.input.style.height = Math.min(200, this.input.scrollHeight) + 'px';
+      }
+      try { sessionStorage.removeItem(key); } catch {}
+    }
+  }
+
   open(room) {
     if (this.room === room && this.source) return;
     this.close();
@@ -461,6 +478,7 @@ class ChatView {
     this._awaitingTurnStart = false;
     this.unbound = false;
     this.input.setAttribute('aria-label', `Message to ${room}`);
+    this.consumePendingDraft(room);
     this.clear();
     const source = new EventSource(`api/chat/stream?room=${encodeURIComponent(room)}`);
     source.addEventListener('bound', e => {
@@ -1169,9 +1187,15 @@ class ChatView {
     if (action && action.id && this.answeredActionIds.has(action.id)) {
       action = null;
     }
+    const prevId = this.pendingAction?.id || null;
     this.pendingAction = action || null;
     if (this.pendingAction) {
       this._awaitingTurnStart = false;
+      if (this.pendingAction.id !== prevId) {
+        this._actionShownAt = Date.now();
+      }
+    } else {
+      this._actionShownAt = 0;
     }
     this.renderPendingAction();
     this.syncThinkingIndicator();
@@ -1193,6 +1217,17 @@ class ChatView {
   async respondAction(actionId, choice, text = '', clickedBtn = null) {
     if (!this.room || !this.pane?.respondChatAction) return false;
     if (this._respondingActionId && this._respondingActionId === actionId) return false;
+    const actKind = this.pendingAction?.kind || '';
+    if (
+      (actKind === 'permission_approval' || actKind === 'plan_approval') &&
+      (choice === 'yes' || choice === 'always') &&
+      this._actionShownAt &&
+      (Date.now() - this._actionShownAt) < 500
+    ) {
+      this.showComposerNote('Dialog just opened — wait a moment before confirming.');
+      return false;
+    }
+    const expectedCommand = (this.pendingAction && (this.pendingAction.command || this.pendingAction.summary)) || '';
     this._respondingActionId = actionId || '__active__';
     const controls = [...this.actionDock.querySelectorAll('button, input')];
     for (const c of controls) c.disabled = true;
@@ -1204,7 +1239,7 @@ class ChatView {
       this.actionDock.append(sendingNote);
     }
     try {
-      const res = await this.pane.respondChatAction(actionId, choice, text);
+      const res = await this.pane.respondChatAction(actionId, choice, text, expectedCommand);
       if (res && (res.ok || res.stale)) {
         if (actionId) this.answeredActionIds.add(actionId);
         this._lastActionRespondedAt = Date.now();
@@ -1340,6 +1375,14 @@ class ChatView {
         head.append(pill);
       }
       head.append(chatDiv('action-title', act.summary || 'Allow this action?'));
+      if (act.command && act.command !== act.summary) {
+        const pre = document.createElement('pre');
+        pre.className = 'action-cmd-preview';
+        pre.textContent = act.command;
+        this.actionDock.append(head, pre);
+      } else {
+        this.actionDock.append(head);
+      }
       const bar = chatDiv('action-bar');
       const yesBtn = document.createElement('button');
       yesBtn.type = 'button';
@@ -1356,7 +1399,7 @@ class ChatView {
       const termBtn = chatButton('term', 'Choose in terminal', 'cb');
       termBtn.onclick = () => this.pane.setChatPref('term');
       bar.append(yesBtn, noBtn, termBtn);
-      this.actionDock.append(head, bar);
+      this.actionDock.append(bar);
     }
   }
 

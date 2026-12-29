@@ -101,8 +101,10 @@ def descendants(root_pid):
 
 
 def open_conversations(pids, home):
-    """Conversation ids whose presence lock or database a process in pids holds open."""
-    presence, conversations = str(home / "presence") + "/", str(home / "conversations") + "/"
+    """Conversation ids whose presence lock a process in pids holds open.
+
+    Reading another room's database under conversations/ proves nothing."""
+    presence = str(home / "presence") + "/"
     found = set()
     for pid in pids:
         try:
@@ -114,11 +116,10 @@ def open_conversations(pids, home):
                 target = os.readlink(f"/proc/{pid}/fd/{fd}")
             except OSError:
                 continue
-            for prefix in (presence, conversations):
-                if target.startswith(prefix):
-                    match = CONV_RE.match(target[len(prefix):])
-                    if match:
-                        found.add(match.group(0))
+            if target.startswith(presence):
+                match = CONV_RE.match(target[len(presence):])
+                if match:
+                    found.add(match.group(0))
     return found
 
 

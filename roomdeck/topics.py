@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 import time
@@ -250,6 +251,8 @@ def route(key, output, owner, after=None, **meta):
         prev = jobs.get(key)
         if isinstance(prev, dict) and prev.get("handover_path"):
             entry["prior_handover_path"] = prev["handover_path"]
+        if isinstance(prev, dict) and prev.get("board_task") and "board_task" not in meta:
+            entry["board_task"] = prev["board_task"]
         for mk, mv in meta.items():
             if mv is not None:
                 entry[mk] = mv
@@ -389,9 +392,62 @@ def save_no_proposal_reason(report_id, reason, summary=""):
     atomic(out_dir / f"{report_id}.skip.json", json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def resolve_resume_dir(candidate_dir, *, fallback=None):
+    """Return a usable directory to resume work when a worktree path is gone.
+
+    Checks candidate_dir directly, then asks git for the common repo dir if an ancestor
+    remains inside a repository. Uses no hardcoded personal repository lists.
+    """
+    if candidate_dir:
+        path = Path(candidate_dir).expanduser()
+        if path.is_dir():
+            return str(path)
+        for parent in path.parents:
+            if not parent.is_dir():
+                continue
+            try:
+                res = subprocess.run(
+                    ["git", "-C", str(parent), "rev-parse", "--git-common-dir"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except (OSError, subprocess.SubprocessError):
+                break
+            if res.returncode == 0:
+                common = Path(res.stdout.strip())
+                if not common.is_absolute():
+                    common = (parent / common).resolve()
+                repo_root = common.parent if common.name == ".git" else common
+                if repo_root.is_dir():
+                    return str(repo_root)
+            break
+    if fallback and Path(fallback).expanduser().is_dir():
+        return str(Path(fallback).expanduser())
+    return str(Path.home())
+
+
+def _active_jobs_for_room(target_room):
+    jobs = read_json(folder() / "traffic", {})
+    if not isinstance(jobs, dict):
+        return []
+    return [
+        key for key, job in jobs.items()
+        if isinstance(job, dict) and not job.get("released") and job.get("room") == target_room
+    ]
+
+
 def record_report(source_room, kind, key, summary):
     """Persist a worker ACK/RPT/RELEASE report and forward to conductor if open."""
     room.check_session(source_room)
+    if kind == "RPT":
+        active_keys = _active_jobs_for_room(source_room)
+        if active_keys and key not in active_keys:
+            allowed_review = key.startswith(("rev-", "consult-")) and any(
+                key.startswith(f"rev-{ak}") or key.startswith(f"consult-{ak}") for ak in active_keys
+            )
+            if not allowed_review:
+                raise ValueError(f"report key {key!r} does not match active job for {source_room}: {active_keys}")
     reports_dir = folder() / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     entry = {
@@ -497,6 +553,7 @@ def main(argv=None):
     route_cmd.add_argument("room")
     route_cmd.add_argument("--after")
     route_cmd.add_argument("--label")
+    route_cmd.add_argument("--board-task")
 
     release_cmd = sub.add_parser("release")
     release_cmd.add_argument("room")
@@ -536,7 +593,7 @@ def main(argv=None):
     if args.cmd == "tickets":
         print(json.dumps(tickets(), ensure_ascii=False))
     elif args.cmd == "route":
-        print(*route(args.key, args.output, args.room, args.after, label=args.label))
+        print(*route(args.key, args.output, args.room, args.after, label=args.label, board_task=args.board_task))
     elif args.cmd == "release":
         release(args.room, args.key)
     elif args.cmd == "report":

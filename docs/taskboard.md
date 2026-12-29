@@ -1,0 +1,62 @@
+# Bundled TaskBoard (Optional)
+
+RoomDeck v0.4.0 includes a lightweight, local-only TaskBoard built on Python 3 stdlib, SQLite, and vanilla JavaScript. No extra server, port, or external runtime dependency is required.
+
+## Defaults
+
+- **OFF by default** for both fresh installs and upgrades from v0.3.0.
+- While OFF, the TaskBoard link is hidden, `/board` and `/api/board/*` return `404`, and no SQLite database is created.
+
+## Enable TaskBoard
+
+Add this block to `~/.config/roomdeck/config.json` and restart RoomDeck:
+
+```json
+{
+  "taskboard": {
+    "enabled": true
+  }
+}
+```
+
+Then open `/board` on your existing RoomDeck URL (or click the TaskBoard icon in the sidebar).
+
+## Data Storage & Backups
+
+- Database path: `<ROOMDECK_STATE>/taskboard/board.sqlite3` (default `~/.local/state/roomdeck/taskboard/board.sqlite3`).
+- Directory permissions are `0700`; database and backup files are `0600`.
+- Uses SQLite WAL mode with `busy_timeout` and optimistic row versioning (`version` column) for concurrent updates across rooms.
+- Schema version is tracked with `PRAGMA user_version`. Upgrades create an automatic SQLite backup before migrating, and RoomDeck refuses to write to a database created by a newer schema version.
+- Manual backup: `bin/roomdeck-board backup`.
+
+## CLI for AI Rooms
+
+```text
+bin/roomdeck-board projects
+bin/roomdeck-board add-project "My Project" --dir /path/to/repo
+bin/roomdeck-board add "Fix login redirect" --project proj_xxx --done-criteria "Test passes"
+bin/roomdeck-board list --open-only
+bin/roomdeck-board show task_xxx
+bin/roomdeck-board update task_xxx --status waiting --waiting-on "API review"
+bin/roomdeck-board link task_xxx room-1
+bin/roomdeck-board note task_xxx "Verified locally"
+bin/roomdeck-board backup
+```
+
+## Row States
+
+States are computed live from task fields, linked rooms, and open Remind asks:
+
+`needs_you` > `working` > `waiting` > `paused` > `unknown` > `idle` > `resting`, plus `done`.
+
+- Unanswered Remind asks or rooms awaiting approval show as `needs_you`.
+- Answered asks do not count as `needs_you`.
+- Tasks with non-empty remaining items cannot be marked `done`.
+- Unreadable room state shows as `unknown`.
+
+## Security Notes
+
+- All task text is rendered as plain text (`textContent`), never injected as HTML.
+- Links accept only `http://` and `https://`.
+- `/board` is served with a strict `Content-Security-Policy` allowing only same-origin assets.
+- All state-changing API endpoints require `POST` and pass RoomDeck's existing Host/Origin/device checks.

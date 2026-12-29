@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskBoard · RoomDeck</title>
+<link rel="stylesheet" href="static/room-shared.css?v=3">
+<link rel="stylesheet" href="static/board.css?v=1">
+</head>
+<body>
+<header class="tb-header">
+  <div class="tb-brand">
+    <a class="tb-back" href="./" aria-label="Back to RoomDeck">← Deck</a>
+    <h1>TaskBoard</h1>
+  </div>
+  <div class="tb-controls">
+    <select id="tb-project-filter" aria-label="Filter by project">
+      <option value="">All projects</option>
+    </select>
+    <label class="tb-toggle">
+      <input type="checkbox" id="tb-show-done">
+      <span>Show done</span>
+    </label>
+    <button type="button" id="tb-new-project-btn" class="tb-btn">+ Project</button>
+    <button type="button" id="tb-new-task-btn" class="tb-btn primary">+ Task</button>
+  </div>
+</header>
+
+<div id="tb-error" class="tb-error" hidden></div>
+
+<main class="tb-layout">
+  <section class="tb-list-col" aria-label="Tasks">
+    <div id="tb-summary" class="tb-summary"></div>
+    <div id="tb-task-list" class="tb-task-list"></div>
+  </section>
+
+  <aside id="tb-detail" class="tb-detail-col" aria-label="Task details">
+    <div id="tb-detail-empty" class="tb-empty">Select a task to view or edit details.</div>
+    <div id="tb-detail-body" hidden></div>
+  </aside>
+</main>
+
+<dialog id="tb-task-dialog" class="tb-dialog">
+  <form id="tb-task-form" method="dialog">
+    <h2>New task</h2>
+    <label>Title <input id="tf-title" required maxlength="200" placeholder="Short action title"></label>
+    <label>Project <select id="tf-project"></select></label>
+    <label>Parent task <select id="tf-parent"></select></label>
+    <label>Directory (optional) <input id="tf-dir" placeholder="/path/to/repo"></label>
+    <label>Link (http/https, optional) <input id="tf-link" type="url" placeholder="https://example.com"></label>
+    <label>Done criteria <input id="tf-criteria" placeholder="Observable pass condition"></label>
+    <label>Notes / request <textarea id="tf-body" rows="3" placeholder="Context or initial request draft"></textarea></label>
+    <div class="tb-dlg-actions">
+      <button type="button" id="tf-cancel" class="tb-btn">Cancel</button>
+      <button type="submit" class="tb-btn primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="tb-project-dialog" class="tb-dialog">
+  <form id="tb-project-form" method="dialog">
+    <h2>New project</h2>
+    <label>Name <input id="pf-name" required maxlength="120" placeholder="Project name"></label>
+    <label>Directory (optional) <input id="pf-dir" placeholder="/path/to/repo"></label>
+    <label>Description <input id="pf-desc" placeholder="Short description"></label>
+    <div class="tb-dlg-actions">
+      <button type="button" id="pf-cancel" class="tb-btn">Cancel</button>
+      <button type="submit" class="tb-btn primary">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="static/board.js?v=1"></script>
+</body>
+</html>

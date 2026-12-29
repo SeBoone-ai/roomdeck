@@ -221,6 +221,49 @@ def submit_proposal(entry: dict, path: Path | None = None) -> str | None:
     return _submit_card(entry, "proposal", path)
 
 
+SEEN_NOTICES_LIMIT = 10
+
+
+def seen_notices_path(asks_file: Path | None = None) -> Path:
+    base = asks_file or asks_path()
+    return base.with_name("seen-notices.json")
+
+
+def read_seen_notices(path: Path | None = None, limit: int = SEEN_NOTICES_LIMIT) -> list[dict]:
+    target = path or seen_notices_path()
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [r for r in data if isinstance(r, dict)][-limit:]
+    except (FileNotFoundError, ValueError, OSError):
+        pass
+    return []
+
+
+def _record_seen_notices_unlocked(entries: list[dict], path: Path | None = None) -> None:
+    if not entries:
+        return
+    target = path or seen_notices_path()
+    existing = read_seen_notices(target, limit=SEEN_NOTICES_LIMIT)
+    seen_ids = {r.get("id") for r in existing if r.get("id")}
+    stamp = now_iso()
+    for item in entries:
+        rid = item.get("id")
+        if rid and rid in seen_ids:
+            continue
+        rec = dict(item)
+        rec.setdefault("seen_at", stamp)
+        existing.append(rec)
+        if rid:
+            seen_ids.add(rid)
+    trimmed = existing[-SEEN_NOTICES_LIMIT:]
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, target)
+
+
 def submit_notice(entry: dict, path: Path | None = None) -> str | None:
     """Queue an informational notice (no answer required); stays in Remind until marked seen."""
     return _submit_card(entry, "notice", path)
@@ -253,6 +296,8 @@ def clear_kind(kind: str, *, decision: str, path: Path | None = None) -> int:
             }, target.with_name("proposal-decisions.jsonl"))
         if cleared:
             save_asks(kept, target)
+            if kind == "notice":
+                _record_seen_notices_unlocked(cleared, seen_notices_path(target))
         return len(cleared)
 
     return with_asks_lock(target, update)
@@ -283,6 +328,8 @@ def drop_ask(ask_id: str, path: Path | None = None) -> dict | None:
         hit = next((r for r in items if r.get("id") == ask_id), None)
         if hit is not None:
             save_asks([r for r in items if r.get("id") != ask_id], target)
+            if kind_of(hit) == "notice":
+                _record_seen_notices_unlocked([hit], seen_notices_path(target))
         return hit
 
     return with_asks_lock(target, update)
