@@ -51,17 +51,19 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 | `install.py`, `launch.sh`, `launch.ps1` | Per-user install, update, non-destructive skill wiring, readiness and detached web server lifecycle |
 | `roomdeck/room.py`, `bin/roomdeck-room` | `tmux` session lifecycle (`open`, `ls`, `attach`, `classify`, `send`, `close`, `mark-closed`), hook/log-driven state classification, permission mode flags, config loading |
 | `roomdeck/hooks.py`, `bin/deck-hook` | Startup hook injection (`claude --settings`, `codex -c hooks.*`) and per-room `PermissionRequest`/`Stop` state |
-| `roomdeck/chat.py`, `roomdeck/chatlog/` | Log-driven chat parser (`agy`, `claude`, `codex`), sanitized local Markdown/HTML viewer, image serving |
-| `roomdeck/topics.py`, `roomdeck/ask_store.py`, `bin/roomdeck-topics`, `bin/roomdeck-ask` | Generic `main` → `conductor` → `room-N` routing (`PASS`/`PEND`/`ACK`/`RPT`/`RELEASE`), `overview`, `status.md`, and Remind queue (`asks.json` with asks, proposals, and informational notices) |
-| `roomdeck/conductor_notices.py`, `roomdeck/conductor_step.py`, `roomdeck/idle_handover.py`, `bin/roomdeck-conductor-step` | Opt-in conductor automation (OFF by default): 3-minute notice batching, routine script passes (PASS drain, done settle, orphan cleanup), and idle parked-room handover/auto-close |
-| `roomdeck/server.py` | Stdlib `DeckHTTPServer` (`ThreadingHTTPServer`), chat & terminal SSE streaming, safe `/api/submit` & `/api/chat/respond`, `/api/asks*`, `/api/drop`, `/api/dirs`, host/origin checks |
-| `roomdeck/static/` | Chat-first UI (`chat.js`, `deck.js`, `index.html`, `deck.css`, `room-shared.css`, `room-ui.js`, `display.js`), 8 3-tier color themes (`themes.js`), `tasks.html`, `try.html` |
+| `roomdeck/chat.py`, `roomdeck/chatlog/` | Log-driven chat parser (`agy`, `claude`, `codex`; `agy` open conversations use `presence/` locks only), sanitized local Markdown/HTML viewer, image serving |
+| `roomdeck/topics.py`, `roomdeck/ask_store.py`, `bin/roomdeck-topics`, `bin/roomdeck-ask` | Generic `main` → `conductor` → `room-N` routing (`PASS`/`PEND`/`ACK`/`RPT`/`RELEASE`), report/resume path guards, `overview`, `status.md`, and Remind queue (`asks.json` plus latest-10 `seen-notices.json` history) |
+| `roomdeck/board/`, `bin/roomdeck-board`, `docs/taskboard.md` | Optional bundled local TaskBoard (OFF by default via `taskboard.enabled`), SQLite WAL store (`user_version=1`, `0700`/`0600`), live row states, and `/api/board/*` handlers |
+| `roomdeck/conductor_notices.py`, `roomdeck/conductor_step.py`, `roomdeck/idle_handover.py`, `bin/roomdeck-conductor-step` | Opt-in conductor automation (OFF by default): 3-minute notice batching, routine script passes (PASS drain, done settle, orphan cleanup), and idle parked-room handover/auto-close with live transcript timer detection |
+| `roomdeck/server.py` | Stdlib `DeckHTTPServer` (`ThreadingHTTPServer`), chat & terminal SSE streaming, safe `/api/submit` & `/api/chat/respond` (`verify_dialog_command`), `/api/asks*`, `/api/board/*`, `/api/drop`, `/api/dirs`, host/origin checks |
+| `roomdeck/static/` | Chat-first UI (`chat.js`, `deck.js`, `index.html`, `deck.css`, `room-shared.css`, `room-ui.js`, `display.js`), optional TaskBoard UI (`board.html`, `board.js`, `board.css`), 8 3-tier color themes (`themes.js`), `tasks.html`, `try.html` |
 | `skills/roomdeck-{talk,conductor,worker}/SKILL.md` | Bundled non-destructive etiquette skills for Talk, Conductor, and Work rooms |
-| `tests/` | Unit and integration tests (`test_room.py`, `test_server.py`, `test_install.py`, `test_themes_and_agy_band.py`, etc.) |
+| `tests/` | Unit and integration tests (`test_room.py`, `test_server.py`, `test_install.py`, `test_board.py`, `test_v040_guards.py`, `test_themes_and_agy_band.py`, etc.) |
 
 ## Safe Extension Points
 
 - **CLI clients & toolbar shortcuts**: Configured in `~/.config/roomdeck/config.json` (`rooms.clients`, `commands`) without modifying source code.
+- **Bundled TaskBoard**: Enable via `"taskboard": {"enabled": true}` in `~/.config/roomdeck/config.json`.
 - **Custom themes**: Add entries to `THEMES` in `roomdeck/static/themes.js` following the existing palette shape (16 ANSI colors + optional light-mode UI tokens).
 - **Client screen classifiers**: Extend `classify_client()` in `roomdeck/room.py` for new CLI TUIs.
 - **Usage widget**: Point `config.json`'s `"usage_url"` to a local `http://127.0.0.1:<port>/...` endpoint returning `{"agents": [{"label", "ok", "stale", "windows": [{"win", "pct", "reset"}]}]}`.
@@ -76,4 +78,5 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
    - `/api/dirs` must resolve within `Path.home()`.
    - `/api/drop` must strip directory components (`Path(name).name`), validate image headers when `image=1`, and write with `0o600` inside `0o700` per-drop directories.
    - `/static/*` must match `[a-z0-9-]+\.(html|css|js|png)`.
+   - `/board` serves with a strict same-origin `Content-Security-Policy`; TaskBoard text renders via `textContent` only and accepts only `http://` / `https://` URLs.
 4. **Zero external runtime dependencies**: Keep `roomdeck/` 100% Python 3 stdlib + Vanilla JS/CSS + `tmux`.
