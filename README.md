@@ -2,7 +2,7 @@
 
 AIに頼んだ仕事を一覧にして、返事を待っている仕事から答えられます。
 
-**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[最新リリース ZIP (v0.3.0)](https://github.com/SeBoone-ai/roomdeck/releases/latest)** · **[自分のPCで使う](#自分のpcで使う)**
+**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[最新リリース ZIP (v0.4.0)](https://github.com/SeBoone-ai/roomdeck/releases/latest)** · **[自分のPCで使う](#自分のpcで使う)**
 リリース ZIP を使う場合は、展開したフォルダの `roomdeck/static/try.html` を開いてもお試しいただけます。読書会の案内の返事を選ぶと、案内文が変わります。ログイン・AI利用料は不要です。日本語と英語を切り替えられます。
 
 ## 自分のPCで使う
@@ -13,11 +13,11 @@ PCのファイルを操作できるAIに、この一行を送ってください�
 https://github.com/SeBoone-ai/roomdeck 使えるようにして
 ```
 
-Git を使わずに始めたい場合は、[最新のリリース ZIP（v0.3.0）](https://github.com/SeBoone-ai/roomdeck/releases/latest) をダウンロードして展開したフォルダをそのAIで開いてから、同じ依頼を送ることもできます。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
+Git を使わずに始めたい場合は、[最新のリリース ZIP（v0.4.0）](https://github.com/SeBoone-ai/roomdeck/releases/latest) をダウンロードして展開したフォルダをそのAIで開いてから、同じ依頼を送ることもできます。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
 
 初回の「AIに頼む」画面には、インストール済みのAIが表示されます。初めての依頼を書いて送り、開いた端末でサインインとフォルダ承認を済ませ、AIの入力欄が出たら「依頼文を貼る」を押し、内容を確認して Enter で送ります。端末上部の「依頼一覧」で戻れます。サインインや作業フォルダの確認を求められたら、ご本人がその画面で進めてください。AI未導入の場合は「使うAIを設定する」から始めます。同じPCでの利用にTailscaleは不要です。実際の依頼を送ると、選んだAIがその提供元に接続し、契約条件が適用されます。
 
-In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`, or download the latest release ZIP (`v0.3.0`) from [Releases](https://github.com/SeBoone-ai/roomdeck/releases/latest) and pass the extracted folder to your agent. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
+In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`, or download the latest release ZIP (`v0.4.0`) from [Releases](https://github.com/SeBoone-ai/roomdeck/releases/latest) and pass the extracted folder to your agent. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
 
 ## Launch from source / 手動で起動する場合
 
@@ -30,7 +30,7 @@ From the clone or extracted source folder:
 | macOS, Linux, or inside WSL2 | `sh launch.sh` |
 | Windows PowerShell, with a default WSL2 distribution | `.\launch.ps1` |
 
-The launcher installs a per-user copy and prints the local browser URL. A fresh deck opens **Your AI tasks**. Choose an installed AI. Codex and Claude Code offer a draft held on the private tmux socket. Paste it once the AI accepts input, then press Enter. Other clients, including Gemini, use manual terminal entry. Gemini-specific progress detection is unverified. Status labels describe recognized screens. An input-ready screen alone cannot establish that an answer arrived. **Open terminal view** shows the local **main** shell and the advanced room controls. The server keeps running when the terminal closes, while the host OS or WSL distribution is running.
+The launcher installs a per-user copy and prints the local browser URL. A fresh deck opens **Your AI tasks**. Choose an installed AI. Codex and Claude Code offer a draft held on the private tmux socket and carried over to the room's single-row `#task-guide` bar (`Paste request`). Paste it once the AI accepts input, then press Enter. Other clients, including Gemini, use manual terminal entry. Gemini-specific progress detection is unverified. Status labels describe recognized screens. An input-ready screen alone cannot establish that an answer arrived. **Open terminal view** shows the local **main** shell and the advanced room controls. The server keeps running when the terminal closes, while the host OS or WSL distribution is running.
 
 ## Next launch and updates / 再起動と更新
 
@@ -46,7 +46,11 @@ Each new task starts in a separate directory under the state directory’s `work
 
 ### Verification scope
 
-RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px checks exercise the task list and terminal. Windows 11 PowerShell → WSL2 → Windows browser, native macOS Terminal → Safari, and provider sign-in, approvals and actual answers require separate manual verification.
+RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px/390px checks exercise the task list, terminal, and optional TaskBoard (`/board`). The following remain **unverified** in a live environment:
+
+- **macOS live run** (native macOS Terminal → Safari has not been verified; testing has been performed on Linux/WSL2 only).
+- **Codex submit pause on a live Codex TUI screen** (`paste_settle_s=0.15`, `enter_pause_s=0.25` are covered by unit tests, but reproduction on a live Codex screen is unverified).
+- Windows 11 PowerShell → WSL2 → Windows browser end-to-end provider sign-in, approvals, and actual provider answers require separate manual verification.
 
 ### Supported Agent CLIs & Official Docs
 
@@ -55,8 +59,8 @@ Host prerequisites: [Python 3.10+](https://www.python.org/downloads/) and [tmux 
 | Agent CLI | Command | Official Install & Docs | Auth & RoomDeck Support |
 |---|---|---|---|
 | **Claude Code** (Anthropic) | `claude` | [Quickstart](https://code.claude.com/docs/en/quickstart) · [Auth](https://code.claude.com/docs/en/authentication) | Browser/OAuth sign-in; draft paste, hooks, and chat log parser |
-| **Codex CLI** (OpenAI) | `codex` | [Codex CLI Docs](https://learn.chatgpt.com/docs/codex/cli) · [GitHub](https://github.com/openai/codex) | `codex login` (ChatGPT plan or API key); draft paste, hooks, and chat log parser |
-| **Antigravity CLI** (Google) | `agy` | [Get Started (CLI)](https://antigravity.google/docs/getting-started/?tab=cli) | Google Account sign-in; chat log parser |
+| **Codex CLI** (OpenAI) | `codex` | [Codex CLI Docs](https://learn.chatgpt.com/docs/codex/cli) · [GitHub](https://github.com/openai/codex) | `codex login` (ChatGPT plan or API key); draft paste (with submit pause guards; live TUI unverified), hooks, and chat log parser |
+| **Antigravity CLI** (Google) | `agy` | [Get Started (CLI)](https://antigravity.google/docs/getting-started/?tab=cli) | Google Account sign-in; chat log parser (`presence/` lock-based open-conversation detection) |
 | **Grok CLI** (xAI) | `grok` | [Terminal UI Docs](https://docs.grok.com/build/overview) | Account sign-in (`grok` / `grok login --device-auth` or `XAI_API_KEY`); interactive TUI |
 | **Cursor** *(optional)* | `cursor-agent` / `agent` | [Cursor CLI](https://cursor.com/cli) | Optional custom client in `config.json`; supported in usage widget |
 | **Vercel AI Gateway** *(optional)* | — | [AI Gateway Docs](https://vercel.com/docs/ai-gateway) | Optional prepaid API credit tracking in usage widget |
@@ -65,7 +69,10 @@ See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) to wire local usa
 
 ### Optional settings
 
-With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`). Quota widgets can read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
+With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`).
+
+- **Bundled TaskBoard (OFF by default)**: Enable by setting `"taskboard": {"enabled": true}` in `~/.config/roomdeck/config.json` and restarting RoomDeck. When enabled, `/board` and `bin/roomdeck-board` provide a local SQLite task board (`WAL` mode, `0700`/`0600` permissions, optimistic locking, strict CSP). While disabled, `/board` and `/api/board/*` return `404` and no database is created. See the [Bundled TaskBoard Guide](docs/taskboard.md).
+- **Usage/Quota widget**: Read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
 
 ```json
 {"agents":[{"label":"Claude","ok":true,"windows":[{"win":"5h","pct":24,"reset":1800000000}]}]}
@@ -75,15 +82,17 @@ See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) for the full JSON
 
 ## How RoomDeck is maintained / 保守しやすい理由
 
-The platform entry points share the same Python installer. Updates replace program files as a unit. Configuration and terminal sessions live outside the installed program. The room lifecycle is in [room.py](roomdeck/room.py), the HTTP and terminal stream in [server.py](roomdeck/server.py), and browser behavior in [static/](roomdeck/static/). [Tests](tests/) cover these boundaries and the installation lifecycle.
+The platform entry points share the same Python installer. Updates replace program files as a unit. Configuration and terminal sessions live outside the installed program. The room lifecycle is in [room.py](roomdeck/room.py), the HTTP and terminal stream in [server.py](roomdeck/server.py), the optional TaskBoard in [board/](roomdeck/board/), and browser behavior in [static/](roomdeck/static/). [Tests](tests/) cover these boundaries and the installation lifecycle.
 
 ![RoomDeck screenshot](docs/screenshot.png)
 
 - **Zero external dependencies**: Python 3 standard library + Vanilla HTML/JS/CSS + `tmux` only. No `npm`, no `pip`, no `ttyd`.
 - **Chat-first UI with 3 CLI parsers**: Log- and hook-driven chat stream for `Claude Code`, `Codex CLI`, and `Antigravity CLI`, with a per-room and global **Deck / Terminal** toggle (terminal kept for troubleshooting), comfortable prose typography (`1.75` line-height and `5px` list spacing), animated active thinking indicator, one-click question/approval/cancel buttons (including TUI `PreToolUse` / Codex confirmation detection), permission mode selection on new rooms, and a side-by-side sanitized Markdown/HTML viewer.
-- **Refreshed left menu & Remind queue**: Full-width 2-tab sidebar (**Rooms** and **Remind**), compact single-line room rows, collapsible work rooms under `conductor` that still keep actively running work rooms visible with an accurate header running count, a confirmation dialog before starting closed rooms or dismissing all proposals, a compact 4-column usage panel, and **Remind** sections that keep informational **Notices** (no Yes/No answer required) separate from reply-needed asks and next-step proposals.
-- **Optional Talk / Conductor / Work-room split & opt-in automation**: Works as a simple single room, or opt into Conductor Mode (`sh launch.sh --conductor` / `.\launch.ps1 -Conductor`) to split into `main` (Talk), `conductor` (`roomdeck-topics`), and `room-N` workers with a unified **Remind** tab (`roomdeck-ask`) and `status.md` card. Routine conductor scripting (`conductor.auto_step` / `roomdeck-conductor-step`), 3-minute notice batching (`conductor.notice_window_seconds`), and idle parked-room handover/auto-close (`conductor.idle_handover_close`) are **OFF by default** until explicitly enabled in `~/.config/roomdeck/config.json`; once any of them is enabled, the RoomDeck server automatically runs the maintenance loop every 15 seconds. See the [Conductor Mode Setup Guide](docs/conductor-mode.md).
-- **Bundled non-destructive skills & any-cwd wrappers**: `install.py` wires `skills/roomdeck-{talk,conductor,worker}/SKILL.md` into `~/.agents/skills/` (and `~/.claude/skills/` if present) without overwriting user-edited files (unmodified previously shipped copies refresh on upgrade), and packages `bin/roomdeck-{topics,room,ask,conductor-step}` so skills work from any project or worktree directory.
+- **Safer approval dialogs**: Approval prompts render full `<pre>` command previews, verify the command server-side before approving (`verify_dialog_command`), and enforce a 500ms misclick guard on approval buttons.
+- **Refreshed left menu & Remind queue**: Full-width 2-tab sidebar (**Rooms** and **Remind**), compact single-line room rows, collapsible work rooms under `conductor` that still keep working, waiting, open, failed, and crashed rooms visible when folded, a collapsible Usage panel (hides both body and resizer when folded), a single-row `#task-guide` bar when launching from Tasks, a confirmation dialog before starting closed rooms or dismissing all proposals, a compact 4-column usage panel, and **Remind** sections that keep informational **Notices** (no Yes/No answer required) separate from reply-needed asks and next-step proposals, plus a toggleable history of the latest 10 dismissed notices (`seen-notices.json`).
+- **Optional bundled TaskBoard (`taskboard.enabled`, OFF by default)**: Lightweight local SQLite task board (`WAL` mode, `PRAGMA user_version`, `0700`/`0600` permissions) exposed at `/board` and `/api/board/*` with the `bin/roomdeck-board` CLI. Computes row states live from task fields, linked rooms, and open Remind asks. See [docs/taskboard.md](docs/taskboard.md).
+- **Optional Talk / Conductor / Work-room split & opt-in automation**: Works as a simple single room, or opt into Conductor Mode (`sh launch.sh --conductor` / `.\launch.ps1 -Conductor`) to split into `main` (Talk), `conductor` (`roomdeck-topics`), and `room-N` workers with a unified **Remind** tab (`roomdeck-ask`) and `status.md` card. Routine conductor scripting (`conductor.auto_step` / `roomdeck-conductor-step`), 3-minute notice batching (`conductor.notice_window_seconds`), and idle parked-room handover/auto-close (`conductor.idle_handover_close`, which now checks live Claude/agy transcripts for active timers before closing) are **OFF by default** until explicitly enabled in `~/.config/roomdeck/config.json`; once any of them is enabled, the RoomDeck server automatically runs the maintenance loop every 15 seconds. See the [Conductor Mode Setup Guide](docs/conductor-mode.md).
+- **Bundled non-destructive skills & any-cwd wrappers**: `install.py` wires `skills/roomdeck-{talk,conductor,worker}/SKILL.md` into `~/.agents/skills/` (and `~/.claude/skills/` if present) without overwriting user-edited files (unmodified previously shipped copies refresh on upgrade), and packages `bin/roomdeck-{topics,room,ask,board,conductor-step}` so skills work from any project or worktree directory.
 - **Built for AI-assisted workflows**:
   - Multi-pane split layout + single-pane mobile mode (`?mobile=1`, with an arrow/`Esc`/`Enter` keypad toggle in the bottom toolbar and a selectable **Menu** pane in the room dropdown) + single-pane embed mode (`?embed=1&room=<name>`).
   - Native browser scrollback & text selection with auto-copy (`✂` toast), narrow-pane line-wrap joining, and width-independent wrapped URL linking/copying (OSC 8, ANSI underline, and heuristic continuation).
@@ -92,7 +101,7 @@ The platform entry points share the same Python installer. Updates replace progr
   - Drag-and-drop or paste images and files (documents, code, logs, archives) directly into the active chat or terminal session.
   - 8 built-in 3-tier color themes (`Cursor Dark` default, `VS Code Dark`, `Slate Navy`, `Tokyo Night`, `Catppuccin Mocha`, `Nord`, `VS Code Light`, `Warm Paper`; legacy `black`/`solarized` preferences resolve automatically).
 
-> **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。操作例を試してから、セットアップの依頼文を手元のAIに渡せます。
+> **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。操作例を試してから、セットアップの依頼文を手元のAIに渡せます。任意の同梱 TaskBoard（`taskboard.enabled`、デフォルト OFF）も利用できます。
 
 ## Advanced manual setup
 
@@ -155,6 +164,7 @@ Configure this only when the user requests another device. The examples use the 
 - `/?mobile=1` — Single-pane mobile layout with touch-friendly controls.
 - `/?embed=1&room=<name>` — Single-pane embed layout (sidebar hidden) focused on a specific tmux session (`<name>` must match `^[A-Za-z0-9_.-]{1,64}$`).
 - `/?w=<slot>` — Independent window layout slot in `localStorage`.
+- `/board` — Optional bundled TaskBoard (enabled via `"taskboard": {"enabled": true}`; returns `404` when disabled).
 
 ---
 

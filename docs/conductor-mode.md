@@ -41,7 +41,7 @@ Set `ROOMDECK_SKIP_SKILLS=1` before running `launch.sh` if you prefer to manage 
 
 ### Any-cwd CLI wrappers
 
-Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, and `roomdeck-ask` are on `PATH` and work from any project or worktree directory. Outside a RoomDeck room, invoke them directly from `~/.local/share/roomdeck/current/bin/` (or `<repo>/bin/`).
+Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomdeck-ask`, `roomdeck-board`, and `roomdeck-conductor-step` are on `PATH` and work from any project or worktree directory. Outside a RoomDeck room, invoke them directly from `~/.local/share/roomdeck/current/bin/` (or `<repo>/bin/`).
 
 | Command | Purpose |
 |---|---|
@@ -55,7 +55,8 @@ Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, and `r
 | `roomdeck-room open <client> --dir <dir> --name "<label>" --detach` | Open a new `room-N` (or `--role main\|conductor\|watch`) |
 | `roomdeck-room send <room-N> "<line>"` | Send a line (and Enter) to another room |
 | `roomdeck-room ls [--json]` / `classify <room-N>` / `close <room-N>` | List, inspect, or close rooms |
-| `roomdeck-ask add --from <room-N> --room <room-N> --yes "..." --no "..." "<q>"` | Queue a Remind decision card (`--kind notice` for an informational notice) |
+| `roomdeck-ask add --from <room-N> --room <room-N> --yes "..." --no "..." "<q>"` | Queue a Remind decision card (`--kind notice` for an informational notice; `--source-task-id` links to TaskBoard) |
+| `roomdeck-board ...` | Manage the optional bundled TaskBoard (requires `"taskboard": {"enabled": true}`; see [docs/taskboard.md](taskboard.md)) |
 | `roomdeck-conductor-step [--once] [--force] [--dry-run] [--status] [--json]` | Run one opt-in conductor maintenance pass (notice flush, PASS drain, done settle, orphan & idle handover close) |
 
 ## 3. Copy-Paste `CLAUDE.md` / `AGENTS.md` Snippet
@@ -90,7 +91,7 @@ All autonomous room-closing and notice-batching features are **OFF by default** 
 
 - **`conductor.notice_window_seconds`** (default `0`, recommended `180`): Bundles routine non-urgent `ACK` / `RPT` / `RELEASE` notices to `conductor` for up to 3 minutes. Urgent notices (`ruling=ASK`, `ASK:`, `ALERT:`, `PASS`, `STALL`) bypass the window immediately. The RoomDeck server flushes due notices automatically every 15 seconds whenever this setting is non-zero.
 - **`conductor.auto_step`** (default `false`): Enables automatic maintenance passes (run every 15 seconds by the RoomDeck server, or manually via `roomdeck-conductor-step --once` / `--dry-run`) to flush due notices, deliver open `PASS` tickets when conductor input is free, settle completed `done ... close=request` work rooms, and reap orphaned idle **conductor-managed** work rooms (only rooms whose `@room_parent` is `conductor`; rooms opened manually from the UI or Tasks screen are never reaped, even when reusing a previously routed room name).
-- **`conductor.idle_handover_close`** (default `false`): Runs automatically inside the server maintenance loop (with or without `auto_step`). When a parked work room (`RPT <task-key> park ... close=keep`) stays quiet for `idle_minutes` (default `30`), requests a short `HANDOVER` resume note to `~/.local/state/roomdeck/topics/handovers/<task-key>.md`, closes the tmux room cleanly (falling back to an automatic handover summary if unanswered after `answer_minutes`), marks the job `state="hold"` in `status.md` and `roomdeck-topics overview`, and notifies `conductor`. Resume later in any fresh work room with `roomdeck-topics route <task-key> ... <room-N>`.
+- **`conductor.idle_handover_close`** (default `false`): Runs automatically inside the server maintenance loop (with or without `auto_step`). When a parked work room (`RPT <task-key> park ... close=keep`) stays quiet for `idle_minutes` (default `30`), checks live Claude/agy transcripts for active cron/timer jobs before acting; if no active timer is found, requests a short `HANDOVER` resume note to `~/.local/state/roomdeck/topics/handovers/<task-key>.md`, closes the tmux room cleanly (falling back to an automatic handover summary if unanswered after `answer_minutes`), marks the job `state="hold"` in `status.md` and `roomdeck-topics overview`, and notifies `conductor`. Resume later in any fresh work room with `roomdeck-topics route <task-key> ... <room-N>`.
 - **Instant kill switches**: Touch `~/.local/state/roomdeck/conductor-step.disabled` or `~/.local/state/roomdeck/idle-handover-close.disabled` to pause automation immediately without editing `config.json`.
 
 ## 5. Informational Notices Without Yes/No Buttons
@@ -105,5 +106,4 @@ When finished work has no decision left for the user, pass a notice JSON to `roo
 }
 ```
 
-RoomDeck places it in the **Notices** section of the **Remind** tab without Yes/No buttons, keeping it visible until you click **Mark as seen**.
-
+RoomDeck places it in the **Notices** section of the **Remind** tab without Yes/No buttons, keeping it visible until you click **Mark as seen**. The latest 10 dismissed notices are preserved in `~/.local/state/roomdeck/seen-notices.json` and viewable via the history toggle inside the **Remind** tab.
