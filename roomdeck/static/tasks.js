@@ -127,6 +127,9 @@ get('request').onsubmit = async event => {
       body:JSON.stringify({client,dir:get('project').value.trim(),...(direct ? {prompt} : {})})});
     const result = await response.json();
     if (!response.ok || !result.room) throw new Error(result.error || String(response.status));
+    if (prompt.trim()) {
+      try { sessionStorage.setItem('roomdeck-draft:' + result.room, prompt); } catch {}
+    }
     location.assign(roomLink(result.room,result.id));
   } catch (error) {
     get('message').textContent = t('一覧を確認してから再度お試しください。','Check the task list before trying again. ') + error.message;

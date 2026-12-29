@@ -26,5 +26,8 @@
       "idle_minutes": 30,
       "answer_minutes": 15
     }
+  },
+  "taskboard": {
+    "enabled": false
   }
 }

@@ -917,12 +917,13 @@ class Pane {
     this.latestBtn.hidden = !show;
   }
 
-  async respondChatAction(actionId, choice, text = '') {
+  async respondChatAction(actionId, choice, text = '', expectedCommand = '') {
     const target = this.captureTarget();
     if (!target.room || !target.sessionRef) return { ok: false, error: 'Target room not found' };
     try {
       const payload = { room: target.room, session_ref: target.sessionRef, action_id: actionId, choice };
       if (text) payload.text = text;
+      if (expectedCommand) payload.expected_command = expectedCommand;
       const r = await fetch('api/chat/respond', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1492,7 +1493,23 @@ function usageStatusText(agent) {
 function renderUsage(data) {
   deck.usage = data;
   const box = document.getElementById('usage');
+  const sec = document.getElementById('usage-sec');
   box.textContent = '';
+  const folded = Boolean(store.get('usageFolded', false));
+  if (sec) sec.classList.toggle('is-folded', folded);
+  const hdr = el('div', 'usage-head');
+  const foldBtn = document.createElement('button');
+  foldBtn.type = 'button';
+  foldBtn.className = 'usage-fold-btn';
+  foldBtn.setAttribute('aria-expanded', String(!folded));
+  foldBtn.textContent = (folded ? '▸ ' : '▾ ') + 'Usage';
+  foldBtn.onclick = () => {
+    store.set('usageFolded', !folded);
+    renderUsage(data);
+  };
+  hdr.appendChild(foldBtn);
+  box.appendChild(hdr);
+  if (folded) return;
   const now = Date.now() / 1000;
   let agentCount = 0;
   let thirdLastRow = null;
@@ -1653,6 +1670,7 @@ const deck = {
     this.restore();
     this.bindTabs();
     this.bindSideResizer();
+    this.bindTaskGuide();
     const markInput = () => { this.lastInputAt = Date.now(); };
     for (const ev of ['keydown', 'beforeinput', 'input', 'compositionstart', 'pointerdown', 'touchstart']) {
       window.addEventListener(ev, markInput, { capture: true, passive: true });
@@ -1964,6 +1982,9 @@ const deck = {
       if (Array.isArray(data.asks)) {
         this.asks = data.asks;
       }
+      if (Array.isArray(data.seenNotices)) {
+        this.seenNotices = data.seenNotices;
+      }
       if (data.buildId) {
         if (this.buildId && this.buildId !== data.buildId) this.pendingReload = true;
         this.buildId = data.buildId;
@@ -1983,6 +2004,8 @@ const deck = {
       }
       this.conductor = data.conductor === true;
       this.chatView = data.chatView === true;
+      const boardLink = document.getElementById('side-board-link');
+      if (boardLink) boardLink.hidden = data.taskboardEnabled !== true;
       this.topicGeneration = data.topicGeneration;
       this.topicSource = data.topicSource;
       this.rooms = data.rooms;
@@ -2629,7 +2652,8 @@ const deck = {
     }
     const snap = this.remindSnapshot();
     this.updateBadges(snap);
-    if (!snap.total) {
+    const seenNotices = Array.isArray(this.seenNotices) ? this.seenNotices : [];
+    if (!snap.total && !seenNotices.length) {
       view.appendChild(el('div', 'empty', 'Nothing waiting right now'));
       view.scrollTop = scrolled;
       return;
@@ -2718,6 +2742,35 @@ const deck = {
       const stack = el('div', 'ask-stack notice-stack');
       for (const a of snap.notices) stack.appendChild(this.buildNoticeCard(a, inFlight));
       view.appendChild(stack);
+    }
+    if (seenNotices.length > 0) {
+      const grp = el('div', 'grp seen-notices-grp');
+      const expanded = Boolean(store.get('seenNoticesExpanded', false));
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'seen-notices-toggle';
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.textContent = `${expanded ? '▾' : '▸'} Recent seen notices (${seenNotices.length})`;
+      toggle.onclick = () => {
+        store.set('seenNoticesExpanded', !expanded);
+        this.renderRemindView();
+      };
+      grp.appendChild(toggle);
+      view.appendChild(grp);
+      if (expanded) {
+        const list = el('div', 'seen-notice-list');
+        for (const n of seenNotices.slice().reverse()) {
+          const item = el('div', 'seen-notice-row');
+          const summary = el('div', 'seen-notice-line', n.case || n.text || 'Notice');
+          const detail = el('div', 'seen-notice-detail', n.text || '');
+          detail.hidden = true;
+          item.onclick = () => { detail.hidden = !detail.hidden; };
+          item.append(summary);
+          if (n.text && n.text !== n.case) item.append(detail);
+          list.appendChild(item);
+        }
+        view.appendChild(list);
+      }
     }
     view.scrollTop = scrolled;
   },
@@ -3211,6 +3264,7 @@ const deck = {
     const renderSig = JSON.stringify([
       this.rooms,
       this.asks,
+      this.seenNotices || [],
       this._casesHash || '',
       this._asksHash || '',
       this.gk,
@@ -3671,6 +3725,47 @@ const deck = {
     };
     bindRowResizer('reports-resizer', 'report-list', 'reportsHeight', 20, 240);
     bindRowResizer('usage-resizer', 'usage', 'usageHeight', 36, 420);
+  },
+
+  bindTaskGuide() {
+    const nav = document.getElementById('task-guide');
+    if (!nav) return;
+    const sp = new URLSearchParams(location.search);
+    const fromTasks = sp.get('from') === 'tasks' || sp.get('from') === 'board';
+    const roomName = sp.get('room') || '';
+    const back = document.getElementById('task-back');
+    const hint = document.getElementById('task-hint');
+    const draftBtn = document.getElementById('task-draft');
+    if (back && sp.get('from') === 'board') {
+      back.href = 'board';
+      back.textContent = '← TaskBoard';
+    }
+    if (!fromTasks && !roomName) return;
+    let draft = '';
+    if (roomName) {
+      try { draft = sessionStorage.getItem('roomdeck-draft:' + roomName) || ''; } catch {}
+    }
+    if (fromTasks) nav.hidden = false;
+    if (draftBtn && draft) {
+      nav.hidden = false;
+      draftBtn.hidden = false;
+      draftBtn.textContent = 'Copy request';
+      if (hint) hint.textContent = 'Request draft ready for ' + roomName;
+      draftBtn.onclick = async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(draft);
+          }
+          try { sessionStorage.removeItem('roomdeck-draft:' + roomName); } catch {}
+          draftBtn.textContent = 'Copied';
+          draftBtn.disabled = true;
+        } catch {
+          draftBtn.textContent = 'Copy failed';
+        }
+      };
+    } else if (hint && fromTasks) {
+      hint.textContent = roomName ? `Opened ${roomName}` : '';
+    }
   },
 };
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import ask_store, chat, conductor_step, hooks, room, topics
+from .board import api as board_api, is_enabled as board_enabled
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ROOMDECK_PORT", "7690"))
@@ -629,10 +630,24 @@ def _question_option_count(action):
 CANCEL_QUESTION_TEXT = "(Question cancelled. Continuing chat without an answer.)"
 
 
+def verify_dialog_command(action, expected_command):
+    """Return True when expected_command matches the live action command/summary."""
+    expected = " ".join(str(expected_command or "").split())
+    if not expected:
+        return True
+    if not isinstance(action, dict):
+        return False
+    actual = " ".join(str(action.get("command") or action.get("summary") or "").split())
+    if not actual:
+        return False
+    return actual == expected or expected in actual
+
+
 def respond_to_action(session, body, *, target=None):
     dest = target if target is not None else session
     choice = str(body.get("choice") or "").strip()
     action_id = str(body.get("action_id") or "").strip()
+    expected_command = str(body.get("expected_command") or "").strip()
     if choice not in {"1", "2", "3", "4", "5", "6", "7", "8", "9", "yes", "always", "no", "esc", "custom"}:
         raise ValueError("invalid choice")
     custom_text = str(body.get("text") or "").strip() if choice == "custom" else ""
@@ -642,10 +657,15 @@ def respond_to_action(session, body, *, target=None):
     action = effective_action(session, status)
     if action_id and (not action or action.get("id") != action_id):
         return False
+    if choice in ("yes", "always") and expected_command and not verify_dialog_command(action, expected_command):
+        return False
     cli = str((status.get("cli") if isinstance(status, dict) else "") or room.effective_client(session) or "").lower()
     if isinstance(action, dict) and (action.get("source") == "tui" or str(action.get("id") or "").startswith("tui:")):
         live = room.detect_tui_approval(session, cli=cli, open_turn=True, fresh=True)
         if not isinstance(live, dict) or live.get("id") != action.get("id") or (action_id and live.get("id") != action_id):
+            room.invalidate_tui_approval_cache(session)
+            return False
+        if choice in ("yes", "always") and expected_command and not verify_dialog_command(live, expected_command):
             room.invalidate_tui_approval_cache(session)
             return False
     is_codex = cli == "codex"
@@ -996,6 +1016,23 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/":
                 return self._send(200, (STATIC / "index.html").read_bytes(), STATIC_TYPES[".html"])
+            if path == "/board":
+                if not board_enabled():
+                    return self._send(404, {"error": "not found"})
+                csp = (
+                    "default-src 'self'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self' data:; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+                )
+                return self._send(
+                    200,
+                    (STATIC / "board.html").read_bytes(),
+                    STATIC_TYPES[".html"],
+                    extra={"Content-Security-Policy": csp},
+                )
+            if path.startswith("/api/board/"):
+                code, payload = board_api.handle_get(path, query)
+                return self._send(code, payload)
             if path.startswith("/static/"):
                 name = path.removeprefix("/static/")
                 file = STATIC / name
@@ -1014,6 +1051,7 @@ class Handler(BaseHTTPRequestHandler):
                         "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
                         "clients": room.available_clients(),
                         "taskClients": room.task_clients(),
+                        "taskboardEnabled": board_enabled(),
                         "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                         "home": str(Path.home()),
                         "commands": load_commands(),
@@ -1040,10 +1078,14 @@ class Handler(BaseHTTPRequestHandler):
                     "chatView": chat.enabled(),
                     "usage": usage_data,
                     "asks": load_asks(),
+                    "seenNotices": ask_store.read_seen_notices(),
                     "statusCard": (room.state_dir() / "status.md").read_text(encoding="utf-8") if (room.state_dir() / "status.md").is_file() else "",
                 })
             if path == "/api/asks":
-                return self._send_json_etag({"asks": load_asks()})
+                return self._send_json_etag({
+                    "asks": load_asks(),
+                    "seenNotices": ask_store.read_seen_notices(),
+                })
             if path == "/api/chat/image":
                 return self._chat_image(query)
             if path == "/api/chat/file":
@@ -1093,6 +1135,9 @@ class Handler(BaseHTTPRequestHandler):
                 identity = uuid.uuid4().hex
                 name = room.open_task(body.get("client"), body.get("prompt"), body.get("dir"), identity=identity)
                 return self._send(200, {"room": name, "id": identity})
+            if path.startswith("/api/board/"):
+                code, payload = board_api.handle_post(path, body)
+                return self._send(code, payload)
             if path == "/api/open":
                 req_role = body.get("role")
                 role = req_role if req_role in ("main", "conductor", "watch") else None

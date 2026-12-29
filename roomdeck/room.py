@@ -69,7 +69,7 @@ SESSION_REF_RE = re.compile(r"^\$\d+:%\d+:(\d+)?$")
 
 _TUI_CLI_NAMES = {"codex", "claude", "agy", "grok"}
 CLI_INPUT_PROFILES = {
-    "codex": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
+    "codex": {"settle_s": 0.02, "paste_settle_s": 0.15, "enter_pause_s": 0.25, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
     "claude": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
     "agy": {"settle_s": 0.02, "paste_settle_s": 0.08, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
     "grok": {"settle_s": 0.04, "paste_settle_s": 0.15, "submit_key": "Enter", "verify_submit": False, "max_enter_attempts": 1, "retry_wait_s": 0.1},
@@ -628,7 +628,13 @@ def send_text(room, text, *, enter=True):
         if sent.returncode:
             raise RoomError(sent.stderr.strip() or "send-keys failed", EXIT_TMUX)
     if enter:
-        time.sleep(0.05)
+        pause = 0.25
+        kind = tmux("show-environment", "-t", f"={room}", "COCKPIT_KIND")
+        if kind.returncode == 0 and "=" in kind.stdout:
+            cli_name = base_client(kind.stdout.strip().split("=", 1)[1])
+            prof = CLI_INPUT_PROFILES.get(cli_name, _DEFAULT_INPUT_PROFILE)
+            pause = max(float(prof.get("enter_pause_s") or 0), float(prof.get("paste_settle_s") or 0), 0.05)
+        time.sleep(pause)
         cr = tmux("send-keys", "-t", f"={room}:", "Enter")
         if cr.returncode:
             raise RoomError(cr.stderr.strip() or "send-keys Enter failed", EXIT_TMUX)

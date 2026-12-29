@@ -59,9 +59,12 @@ def cmd_add(args: argparse.Namespace) -> int:
         entry["artifact"] = artifact
     if workdir:
         entry["workdir"] = workdir
+    source_task_id = " ".join((getattr(args, "source_task_id", "") or "").split()).strip()
+    if source_task_id:
+        entry["source_task_id"] = source_task_id
     if kind in ("proposal", "notice"):
         entry["kind"] = kind
-        for key in ("source_task_id", "dedup_key", "artifact_label", "recommend_brief"):
+        for key in ("dedup_key", "artifact_label", "recommend_brief"):
             val = " ".join((getattr(args, key, "") or "").split()).strip()
             if val:
                 entry[key] = val

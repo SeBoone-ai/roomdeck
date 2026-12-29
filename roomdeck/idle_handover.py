@@ -28,6 +28,24 @@ DEFAULT_IDLE_MINUTES = 30
 DEFAULT_ANSWER_MINUTES = 15
 KILL_SWITCH_FILENAME = "idle-handover-close.disabled"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_TIMER_RUNNING_RE = re.compile(r"\b(?:timer|cron)\s+running\b", re.IGNORECASE)
+
+
+def has_active_timer(r_info: dict[str, Any]) -> bool:
+    """True when a room reports an active background timer/cron that closing would kill."""
+    if not isinstance(r_info, dict):
+        return False
+    if r_info.get("has_active_timer") is True:
+        return True
+    timers = r_info.get("active_timers")
+    if isinstance(timers, (list, tuple, set, dict)) and len(timers) > 0:
+        return True
+    if isinstance(timers, int) and not isinstance(timers, bool) and timers > 0:
+        return True
+    summary = str(r_info.get("summary") or "")
+    if summary and _TIMER_RUNNING_RE.search(summary):
+        return True
+    return False
 
 
 def kill_switch_path() -> Path:
@@ -164,6 +182,8 @@ def run_pass(rooms_list: list[dict[str, Any]], *, now: float | None = None, dry_
         if not r_info:
             continue
         if r_info.get("open_turn") or r_info.get("pending_action") or r_info.get("state") == "working":
+            continue
+        if has_active_timer(r_info):
             continue
         park_rep = _latest_park_report(task_id)
         if park_rep is None:
