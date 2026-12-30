@@ -50,10 +50,12 @@ ALLOWLIST_PATTERNS = {
     ],
 }
 
-# New v0.4.0 TaskBoard files must have ZERO Japanese characters or escapes (no allowlist entries).
+# New v0.4.0+ TaskBoard and Foundry files must have ZERO Japanese characters or escapes (no allowlist entries).
 STRICT_NEW_FILES_PREFIXES = (
     "roomdeck/board/",
+    "roomdeck/foundry.py",
     "roomdeck/static/board.",
+    "roomdeck/static/foundry.",
     "bin/roomdeck-board",
 )
 

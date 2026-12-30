@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foundry · RoomDeck</title>
+<link rel="stylesheet" href="static/room-shared.css?v=3">
+<link rel="stylesheet" href="static/foundry.css?v=1">
+</head>
+<body>
+<header class="fn-header">
+  <div class="fn-brand">
+    <a class="fn-back" href="./" aria-label="Back to RoomDeck">← Deck</a>
+    <h1>Foundry</h1>
+  </div>
+  <div class="fn-status">
+    <span id="fn-board-warn" class="fn-warn-chip" hidden>TaskBoard unavailable</span>
+    <span id="fn-working-count" class="fn-meta-chip">0 working</span>
+    <button type="button" id="fn-remind-btn" class="fn-remind-btn" hidden>
+      <svg class="fn-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      <span>Remind</span>
+      <span id="fn-remind-count" class="fn-count-pill">0</span>
+    </button>
+    <span id="fn-updated" class="fn-updated" aria-live="polite">Loading...</span>
+  </div>
+</header>
+
+<div id="fn-banner" class="fn-banner" role="status" hidden></div>
+
+<main id="fn-main" class="fn-main">
+  <section id="fn-notice" class="fn-notice" hidden></section>
+  <section id="fn-stage" class="fn-stage" aria-label="Live room map">
+    <svg id="fn-lines" class="fn-lines" aria-hidden="true"></svg>
+    <div id="fn-graph" class="fn-graph"></div>
+  </section>
+</main>
+
+<dialog id="fn-dialog" class="fn-dialog" aria-labelledby="fn-dlg-title">
+  <div class="fn-dlg-head">
+    <h2 id="fn-dlg-title">Details</h2>
+    <button type="button" id="fn-dlg-close" class="fn-close-btn" aria-label="Close">×</button>
+  </div>
+  <div id="fn-dlg-body" class="fn-dlg-body"></div>
+  <div id="fn-dlg-actions" class="fn-dlg-actions"></div>
+</dialog>
+
+<script src="static/foundry.js?v=1"></script>
+</body>
+</html>

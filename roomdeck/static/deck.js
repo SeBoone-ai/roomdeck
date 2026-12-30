@@ -1843,6 +1843,8 @@ const deck = {
       this.chatView = data.chatView === true;
       const boardLink = document.getElementById('side-board-link');
       if (boardLink) boardLink.hidden = data.taskboardEnabled !== true;
+      const foundryLink = document.getElementById('side-foundry-link');
+      if (foundryLink) foundryLink.hidden = data.foundryEnabled !== true;
       this.topicGeneration = data.topicGeneration;
       this.topicSource = data.topicSource;
       this.rooms = data.rooms;
@@ -1850,6 +1852,10 @@ const deck = {
       if (this._needsInitialPaneRestore) {
         this._needsInitialPaneRestore = false;
         this._applyInitialPanes();
+      }
+      if (!this._deepLinkHandled) {
+        this._deepLinkHandled = true;
+        this._applyDeepLink();
       }
       for (const p of this.panes) {
         if (p.syncCommands) p.syncCommands();
@@ -3552,11 +3558,61 @@ const deck = {
     bindRowResizer('usage-resizer', 'usage', 'usageHeight', 36, 420);
   },
 
+  _applyDeepLink() {
+    const sp = new URLSearchParams(location.search);
+    const roomName = sp.get('room') || '';
+    const ref = sp.get('ref') || '';
+    const roomId = sp.get('id') || '';
+    const askId = sp.get('ask') || '';
+    const view = sp.get('view') || '';
+    const startRole = sp.get('start') || '';
+    if (!roomName && !askId && !view && !startRole) return;
+
+    const showNotice = msg => {
+      const hint = document.getElementById('task-hint');
+      const nav = document.getElementById('task-guide');
+      if (nav) nav.hidden = false;
+      if (hint) hint.textContent = msg;
+      this.showAskToast(msg, false);
+    };
+
+    if (roomName && (ref || roomId)) {
+      const match = (this.rooms || []).find(
+        r => r && r.name === roomName && ((ref && r.ref === ref) || (roomId && r.id === roomId)),
+      );
+      if (match) {
+        this.openRoom(match.name, this.targetPane(), match.id || null);
+      } else {
+        showNotice('This room was closed or replaced');
+      }
+    } else if (askId) {
+      const snap = this.remindSnapshot();
+      const found = snap.asks.some(a => a && a.id === askId) || snap.proposals.some(p => p && p.id === askId);
+      if (found) {
+        this.selectTab('remind');
+      } else {
+        showNotice('Already answered');
+      }
+    } else if (view === 'remind') {
+      this.selectTab('remind');
+    } else if (startRole === 'main' || startRole === 'conductor') {
+      this.newRoom(null, false, startRole);
+    }
+
+    try {
+      for (const key of ['room', 'ref', 'id', 'ask', 'view', 'start']) sp.delete(key);
+      const next = sp.toString();
+      const url = location.pathname + (next ? `?${next}` : '') + location.hash;
+      history.replaceState(null, '', url);
+    } catch {}
+  },
+
   bindTaskGuide() {
     const nav = document.getElementById('task-guide');
     if (!nav) return;
     const sp = new URLSearchParams(location.search);
-    const fromTasks = sp.get('from') === 'tasks' || sp.get('from') === 'board';
+    const fromFoundry = sp.get('from') === 'foundry';
+    const fromTasks = sp.get('from') === 'tasks' || sp.get('from') === 'board' || fromFoundry;
     const roomName = sp.get('room') || '';
     const back = document.getElementById('task-back');
     const hint = document.getElementById('task-hint');
@@ -3564,6 +3620,9 @@ const deck = {
     if (back && sp.get('from') === 'board') {
       back.href = 'board';
       back.textContent = '← TaskBoard';
+    } else if (back && fromFoundry) {
+      back.href = 'foundry';
+      back.textContent = '← Foundry';
     }
     if (!fromTasks && !roomName) return;
     let draft = '';

@@ -21,6 +21,10 @@ Add this block to `~/.config/roomdeck/config.json` and restart RoomDeck:
 
 Then open `/board` on your existing RoomDeck URL (or click the TaskBoard icon in the sidebar).
 
+Direct links supported on first load:
+- `/board?task=<task_id>` selects that task once if present.
+- `/board?project=<project_id>` sets the project filter once if present.
+
 ## Data Storage & Backups
 
 - Database path: `<ROOMDECK_STATE>/taskboard/board.sqlite3` (default `~/.local/state/roomdeck/taskboard/board.sqlite3`).

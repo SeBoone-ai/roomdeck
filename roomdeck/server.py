@@ -20,8 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import ask_store, chat, conductor_step, hooks, room, sysinfo, topics
-from .board import api as board_api, is_enabled as board_enabled
+from . import ask_store, chat, conductor_step, foundry, hooks, room, sysinfo, topics
+from .board import api as board_api, is_enabled as board_enabled, reader as board_reader
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ROOMDECK_PORT", "7690"))
@@ -400,6 +400,35 @@ def build_id():
 
 
 ALLOWED_HOSTS, ALLOWED_ORIGINS, DEVICES = load_site()
+
+
+_FOUNDRY_CACHE_SECONDS = 2.0
+_foundry_cache = {"at": 0.0, "payload": None}
+_foundry_cache_lock = threading.Lock()
+
+
+def _foundry_payload():
+    now_mono = time.monotonic()
+    with _foundry_cache_lock:
+        if _foundry_cache["payload"] is not None and (now_mono - _foundry_cache["at"]) < _FOUNDRY_CACHE_SECONDS:
+            return _foundry_cache["payload"]
+        rows = room_rows()
+        asks = load_asks()
+        board_data = board_reader.read_board()
+        try:
+            jobs = topics.read_json(topics.folder() / "traffic", {})
+        except (OSError, ValueError):
+            jobs = {}
+        payload = foundry.build_payload(rows, asks, board_data, jobs)
+        _foundry_cache["at"] = time.monotonic()
+        _foundry_cache["payload"] = payload
+        return payload
+
+
+def _clear_foundry_cache():
+    with _foundry_cache_lock:
+        _foundry_cache["at"] = 0.0
+        _foundry_cache["payload"] = None
 
 
 def room_rows():
@@ -1026,11 +1055,31 @@ class Handler(BaseHTTPRequestHandler):
                     STATIC_TYPES[".html"],
                     extra={"Content-Security-Policy": csp},
                 )
+            if path == "/foundry":
+                if not foundry.is_enabled():
+                    return self._send(404, {"error": "not found"})
+                csp = (
+                    "default-src 'self'; script-src 'self'; style-src 'self'; "
+                    "img-src 'self' data:; connect-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+                )
+                return self._send(
+                    200,
+                    (STATIC / "foundry.html").read_bytes(),
+                    STATIC_TYPES[".html"],
+                    extra={"Content-Security-Policy": csp},
+                )
+            if path == "/api/foundry":
+                if not foundry.is_enabled():
+                    return self._send(404, {"error": "not found"})
+                return self._send(200, _foundry_payload())
             if path.startswith("/api/board/"):
                 code, payload = board_api.handle_get(path, query, effective_action_fn=effective_action)
                 return self._send(code, payload)
             if path.startswith("/static/"):
                 name = path.removeprefix("/static/")
+                if name == "foundry.html":
+                    return self._send(404, {"error": "not found"})
                 file = STATIC / name
                 if not re.fullmatch(r"[a-z0-9-]+\.(html|css|js|png)", name) or not file.is_file():
                     return self._send(404, {"error": "not found"})
@@ -1048,6 +1097,7 @@ class Handler(BaseHTTPRequestHandler):
                         "clients": room.available_clients(),
                         "taskClients": room.task_clients(),
                         "taskboardEnabled": board_enabled(),
+                        "foundryEnabled": foundry.is_enabled(),
                         "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                         "home": str(Path.home()),
                         "commands": load_commands(),
@@ -1068,6 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
                     "clients": room.available_clients(),
                     "taskClients": room.task_clients(),
                     "taskboardEnabled": board_enabled(),
+                    "foundryEnabled": foundry.is_enabled(),
                     "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                     "home": str(Path.home()),
                     "commands": load_commands(),
