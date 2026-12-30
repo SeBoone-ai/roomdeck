@@ -2,6 +2,78 @@
 
 const MAX_DROP_FILES = 10;
 const MAX_DROP_BYTES = 50 * 1024 * 1024;
+const LARGE_PASTE_BYTES = 32 * 1024;
+const PROMPT_HISTORY_LIMIT = 50;
+
+// Check Anthropic before OpenAI because both use sk- prefixes.
+const SECRET_KEY_PATTERNS = [
+  ['Anthropic API key', /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g],
+  ['OpenAI API key', /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g],
+  ['GitHub token', /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/g],
+  ['GitHub token', /\bgithub_pat_[A-Za-z0-9_]{30,}\b/g],
+  ['AWS access key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
+  ['Slack token', /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g],
+  ['Google API key', /\bAIza[0-9A-Za-z_-]{35}\b/g],
+  ['Private key block', /-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----)?/g],
+];
+
+function detectSecrets(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const found = [];
+  for (const [label, re] of SECRET_KEY_PATTERNS) {
+    re.lastIndex = 0;
+    if (re.test(text) && !found.includes(label)) found.push(label);
+  }
+  return found;
+}
+
+function redactSecrets(text) {
+  if (typeof text !== 'string' || !text) return text;
+  let out = text;
+  for (const [label, re] of SECRET_KEY_PATTERNS) {
+    re.lastIndex = 0;
+    const replacement = label === 'Private key block' ? '[REDACTED PRIVATE KEY]' : '[REDACTED]';
+    out = out.replace(re, replacement);
+  }
+  return out;
+}
+
+function utf8ByteLength(text) {
+  if (typeof text !== 'string' || !text) return 0;
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff) { bytes += 4; i++; }
+    else bytes += 3;
+  }
+  return bytes;
+}
+
+const PromptHistory = {
+  key: room => `roomdeck:prompt-history:${room}`,
+  load(room) {
+    if (!room) return [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PromptHistory.key(room)) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x.trim()) : [];
+    } catch { return []; }
+  },
+  push(room, text) {
+    if (!room || typeof text !== 'string') return;
+    const clean = text.trim();
+    if (!clean) return;
+    // Defense in depth: never persist secret-matching prompts in localStorage.
+    if (detectSecrets(clean).length > 0) return;
+    const list = PromptHistory.load(room);
+    if (list[list.length - 1] === clean) return;
+    list.push(clean);
+    const trimmed = list.length > PROMPT_HISTORY_LIMIT ? list.slice(list.length - PROMPT_HISTORY_LIMIT) : list;
+    try { localStorage.setItem(PromptHistory.key(room), JSON.stringify(trimmed)); } catch { /* storage unavailable */ }
+  },
+};
 
 // Chat view of a room, built from the CLI's own transcript (api/chat/stream). The terminal view stays one click away.
 const ChatMode = {
@@ -159,6 +231,11 @@ class ChatView {
     this._flushingFollowups = false;
     this.slashIndex = 0;
     this.slashItems = [];
+    this._historyIdx = -1;
+    this._historyDraft = '';
+    this._secretTainted = false;
+    this._pendingSecret = null;
+    this._rawPasteBypassUntil = 0;
     this.viewerData = null;
     this.viewerMode = 'rendered';
     this._userScrolledUp = false;
@@ -182,6 +259,25 @@ class ChatView {
     this.slashMenu.hidden = true;
     this.composerNote = chatDiv('composer-note');
     this.composerNote.hidden = true;
+    this.secretWarn = chatDiv('secret-warn');
+    this.secretWarn.hidden = true;
+    this.secretWarn.setAttribute('role', 'alert');
+    this.secretWarnText = chatDiv('secret-warn-text');
+    this.secretWarnActions = chatDiv('secret-warn-actions');
+    this.secretRedactBtn = document.createElement('button');
+    this.secretRedactBtn.type = 'button';
+    this.secretRedactBtn.className = 'secret-warn-btn';
+    this.secretRedactBtn.textContent = 'Redact & Insert';
+    this.secretCancelBtn = document.createElement('button');
+    this.secretCancelBtn.type = 'button';
+    this.secretCancelBtn.className = 'secret-warn-btn';
+    this.secretCancelBtn.textContent = 'Cancel';
+    this.secretProceedBtn = document.createElement('button');
+    this.secretProceedBtn.type = 'button';
+    this.secretProceedBtn.className = 'secret-warn-btn is-proceed';
+    this.secretProceedBtn.textContent = 'Proceed';
+    this.secretWarnActions.append(this.secretRedactBtn, this.secretCancelBtn, this.secretProceedBtn);
+    this.secretWarn.append(this.secretWarnText, this.secretWarnActions);
     this.form = document.createElement('form');
     this.form.className = 'chat-composer';
     this.attach = chatButton('plus', 'Attach file');
@@ -235,7 +331,7 @@ class ChatView {
     barLeft.append(this.attach, this.refBtn, this.cmdBtn, this.modelPill, this.effortPill);
     barRight.append(this.ctxRing, this.modePill, this.planBtn, this.stopBtn, this.sendBtn);
     bar.append(barLeft, barRight);
-    this.form.append(this.slashMenu, this.composerPopup, this.composerNote, this.file, this.input, bar);
+    this.form.append(this.slashMenu, this.composerPopup, this.secretWarn, this.composerNote, this.file, this.input, bar);
     this.mainCol.append(this.banner, this.log, this.actionDock, this.form);
     this.viewer = chatDiv('chat-viewer');
     this.viewer.hidden = true;
@@ -327,16 +423,45 @@ class ChatView {
       if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
     };
     this.file.onchange = () => { this.addFiles([...this.file.files]); this.file.value = ''; };
+    this.secretRedactBtn.onclick = () => this.resolveSecretGuard('redact');
+    this.secretCancelBtn.onclick = () => this.resolveSecretGuard('cancel');
+    this.secretProceedBtn.onclick = () => this.resolveSecretGuard('proceed');
     this.input.addEventListener('paste', e => {
       const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file')
         .map(i => i.getAsFile()).filter(Boolean);
-      if (!files.length) return;
-      e.preventDefault();
-      if (files.every(f => f.type?.startsWith('image/'))) this.addImages(files);
-      else this.addFiles(files);
+      if (files.length) {
+        e.preventDefault();
+        if (files.every(f => f.type?.startsWith('image/'))) this.addImages(files);
+        else this.addFiles(files);
+        return;
+      }
+      const text = e.clipboardData?.getData?.('text/plain') || '';
+      if (!text) return;
+      const bypassLarge = this._rawPasteBypassUntil > Date.now();
+      this._rawPasteBypassUntil = 0;
+      const isLarge = utf8ByteLength(text) > LARGE_PASTE_BYTES;
+      const labels = detectSecrets(text);
+      if (labels.length) {
+        e.preventDefault();
+        this.showSecretGuard({ kind: 'paste', text, labels, isLarge, bypassLarge });
+        return;
+      }
+      if (isLarge && !bypassLarge) {
+        e.preventDefault();
+        this.attachLargePaste(text);
+      }
     });
-    this.input.addEventListener('input', () => { this.autosize(); this.updateSlashMenu(); });
+    this.input.addEventListener('input', () => {
+      this._historyIdx = -1;
+      if (!this.input.value) this._secretTainted = false;
+      this.autosize();
+      this.updateSlashMenu();
+    });
     this.input.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === 'v') {
+        this._rawPasteBypassUntil = Date.now() + 1000;
+        return;
+      }
       if (!this.slashMenu.hidden && this.slashItems.length) {
         if (e.key === 'ArrowDown') { e.preventDefault(); this.moveSlash(1); return; }
         if (e.key === 'ArrowUp') { e.preventDefault(); this.moveSlash(-1); return; }
@@ -346,6 +471,49 @@ class ChatView {
           return;
         }
         if (e.key === 'Escape') { e.preventDefault(); this.hideSlashMenu(); return; }
+      }
+      if (!e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.isComposing) {
+        if (e.key === 'ArrowUp' && (this.input.value === '' || this._historyIdx >= 0)) {
+          const hist = PromptHistory.load(this.room);
+          if (hist.length) {
+            e.preventDefault();
+            if (this._historyIdx === -1) {
+              this._historyDraft = this.input.value;
+              this._historyIdx = hist.length - 1;
+            } else if (this._historyIdx > 0) {
+              this._historyIdx -= 1;
+            }
+            this.input.value = hist[this._historyIdx];
+            this.autosize();
+            if (typeof this.input.setSelectionRange === 'function') {
+              const end = this.input.value.length;
+              this.input.setSelectionRange(end, end);
+            }
+            return;
+          }
+        } else if (e.key === 'ArrowDown' && this._historyIdx >= 0) {
+          const hist = PromptHistory.load(this.room);
+          e.preventDefault();
+          if (this._historyIdx < hist.length - 1) {
+            this._historyIdx += 1;
+            this.input.value = hist[this._historyIdx] ?? '';
+          } else {
+            this._historyIdx = -1;
+            this.input.value = this._historyDraft;
+            this._historyDraft = '';
+          }
+          this.autosize();
+          if (typeof this.input.setSelectionRange === 'function') {
+            const end = this.input.value.length;
+            this.input.setSelectionRange(end, end);
+          }
+          return;
+        }
+      }
+      if (e.key === 'Escape' && !this.secretWarn.hidden) {
+        e.preventDefault();
+        this.resolveSecretGuard('cancel');
+        return;
       }
       if (e.key === 'Escape' && !this.input.value && this.openTurn) {
         e.preventDefault();
@@ -410,14 +578,95 @@ class ChatView {
     this._insertDroppedPaths(paths);
   }
 
-  async submit() {
+  showSecretGuard(pending) {
+    this._pendingSecret = pending;
+    const isSend = pending.kind === 'submit';
+    const largeHint = pending.isLarge && !pending.bypassLarge ? ' (>32 KiB: will attach as .txt)' : '';
+    const actionWord = isSend ? 'Send anyway?' : 'Insert anyway?';
+    this.secretWarnText.textContent = `Possible secret detected (${pending.labels.join(', ')}). ${actionWord}${largeHint}`;
+    this.secretRedactBtn.textContent = isSend ? 'Redact & Send' : 'Redact & Insert';
+    this.secretProceedBtn.textContent = isSend ? 'Send anyway' : 'Proceed';
+    this.secretWarn.hidden = false;
+  }
+
+  hideSecretGuard() {
+    this._pendingSecret = null;
+    if (this.secretWarn) this.secretWarn.hidden = true;
+  }
+
+  _insertTextAtCursor(text) {
+    const start = typeof this.input.selectionStart === 'number' ? this.input.selectionStart : this.input.value.length;
+    const end = typeof this.input.selectionEnd === 'number' ? this.input.selectionEnd : start;
+    const v = this.input.value;
+    this.input.value = v.slice(0, start) + text + v.slice(end);
+    const caret = start + text.length;
+    if (typeof this.input.setSelectionRange === 'function') this.input.setSelectionRange(caret, caret);
+    this._historyIdx = -1;
+    this.autosize();
+    this.updateSlashMenu();
+    if (!this.pane?.hasForeignFocus?.()) this.input.focus({ preventScroll: true });
+  }
+
+  async attachLargePaste(text) {
+    const bytes = utf8ByteLength(text);
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    const name = `pasted-${stamp}.txt`;
+    const file = new File([text], name, { type: 'text/plain' });
+    this.showComposerNote(`Large paste (${Math.ceil(bytes / 1024)} KiB) attached as ${name}`);
+    await this.addFiles([file]);
+  }
+
+  async resolveSecretGuard(choice) {
+    const pending = this._pendingSecret;
+    this.hideSecretGuard();
+    if (!pending || choice === 'cancel') return;
+    if (pending.kind === 'paste') {
+      if (choice === 'redact') {
+        const safe = redactSecrets(pending.text);
+        if (utf8ByteLength(safe) > LARGE_PASTE_BYTES && !pending.bypassLarge) await this.attachLargePaste(safe);
+        else this._insertTextAtCursor(safe);
+      } else if (choice === 'proceed') {
+        // Keep history tainted even if the user later edits or sends this prompt.
+        this._secretTainted = true;
+        if (pending.isLarge && !pending.bypassLarge) await this.attachLargePaste(pending.text);
+        else this._insertTextAtCursor(pending.text);
+      }
+      return;
+    }
+    if (pending.kind === 'submit') {
+      if (choice === 'redact') {
+        this.input.value = redactSecrets(this.input.value);
+        this._secretTainted = false;
+        this.autosize();
+        await this.submit({ bypassSecretPrompt: true });
+      } else if (choice === 'proceed') {
+        this._secretTainted = true;
+        await this.submit({ bypassSecretPrompt: true });
+      }
+    }
+  }
+
+  async submit(opts = {}) {
     const raw = this.input.value.trim();
     if (!raw || !this.room) return;
     const text = this.planMode && !raw.startsWith('/') && !raw.startsWith('!') ? `/plan ${raw}` : raw;
+    const detected = detectSecrets(text);
+    if (!opts.bypassSecretPrompt && detected.length && !this._secretTainted) {
+      this.showSecretGuard({ kind: 'submit', text, labels: detected, isLarge: false, bypassLarge: false });
+      return;
+    }
+    const hasSecret = Boolean(this._secretTainted || detected.length > 0);
     this.hideSlashMenu();
     this.hideComposerPopup();
+    this.hideSecretGuard();
     if (this.shouldDeferFollowup()) {
       this.enqueueFollowup(text);
+      if (!hasSecret) PromptHistory.push(this.room, text);
+      this._historyIdx = -1;
+      this._historyDraft = '';
+      this._secretTainted = false;
       if (this.planMode) {
         this.planMode = false;
         this.planBtn.setAttribute('aria-pressed', 'false');
@@ -432,6 +681,10 @@ class ChatView {
     const ok = await this.pane.submitChat(text);
     this.sendBtn.disabled = false;
     if (ok) {
+      if (!hasSecret) PromptHistory.push(this.room, text);
+      this._historyIdx = -1;
+      this._historyDraft = '';
+      this._secretTainted = false;
       if (this.planMode) {
         this.planMode = false;
         this.planBtn.setAttribute('aria-pressed', 'false');
@@ -547,6 +800,10 @@ class ChatView {
     this.needsTerminal = false;
     this._awaitingTurnStart = false;
     this.hideSlashMenu();
+    this.hideSecretGuard();
+    this._historyIdx = -1;
+    this._historyDraft = '';
+    this._secretTainted = false;
     this.closeViewer();
     this.renderMeta();
     this.setPendingAction(null);
