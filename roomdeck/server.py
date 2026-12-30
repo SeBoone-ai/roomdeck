@@ -678,6 +678,19 @@ def verify_dialog_command(action, expected_command):
     return actual == expected or expected in actual
 
 
+def _wait_for_tui_approval(session, *, cli="codex", timeout_s=1.0, poll_s=0.08):
+    """Wait briefly for a Codex approval prompt to render before sending a key."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        live = room.detect_tui_approval(session, cli=cli, open_turn=True, fresh=True)
+        if isinstance(live, dict):
+            return live
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(poll_s, remaining))
+
+
 def respond_to_action(session, body, *, target=None):
     dest = target if target is not None else session
     choice = str(body.get("choice") or "").strip()
@@ -704,6 +717,17 @@ def respond_to_action(session, body, *, target=None):
             room.invalidate_tui_approval_cache(session)
             return False
     is_codex = cli == "codex"
+    if (
+        is_codex
+        and choice in ("yes", "always", "no")
+        and isinstance(action, dict)
+        and action.get("kind") == "permission_approval"
+        and action.get("source") != "tui"
+    ):
+        live = _wait_for_tui_approval(session, cli="codex")
+        if live is None:
+            room.invalidate_tui_approval_cache(session)
+            return False
     is_async_codex = isinstance(action, dict) and action.get("name") == "request_user_input_async"
     is_question_cancel = choice == "esc" and (not isinstance(action, dict) or action.get("kind") == "question")
     if is_question_cancel:
@@ -816,6 +840,42 @@ def dismiss_all_asks(body):
     except Exception:
         pass
     return {"ok": True, "kind": kind, "cleared": cleared}
+
+
+def open_ask(body):
+    ask_id = body.get("id") if isinstance(body, dict) else None
+    raw_text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(ask_id, str) or not ASK_ID_RE.fullmatch(ask_id):
+        raise ValueError("bad ask id")
+    if raw_text is not None and not isinstance(raw_text, str):
+        raise ValueError("bad text")
+    reply_text = " ".join((raw_text or "").split())
+    if len(reply_text) > TEXT_MAX:
+        raise ValueError("bad text")
+    item = next((r for r in load_asks() if r.get("id") == ask_id), None)
+    if item is None:
+        raise AskNotFoundError("ask not found")
+    owner = str(item.get("room") or item.get("from") or room.MAIN).strip()
+    candidates = [owner]
+    for fallback in (room.MAIN, room.CONDUCTOR):
+        if fallback not in candidates:
+            candidates.append(fallback)
+    target_room = next(
+        (name for name in candidates if room.is_room(name) and room.tmux("has-session", "-t", f"={name}").returncode == 0),
+        None,
+    )
+    if target_room is None:
+        raise room.RoomError("target room is not open", room.EXIT_UNAVAILABLE)
+    if reply_text:
+        line = f"[deck->{target_room}] ASK-REPLY {ask_id} {reply_text}"
+        mode = "reply"
+    else:
+        summary = " ".join(str(item.get("text") or "").split())
+        line = f"[deck->{target_room}] EXPLAIN {ask_id} {summary}"
+        mode = "discuss"
+    delivered = topics._deliver_line(target_room, line)
+    ask_store.update_ask(ask_id, lambda r: r.__setitem__("talk_opened_at", ask_store.now_iso()))
+    return {"ok": True, "room": target_room, "id": ask_id, "delivered": bool(delivered), "mode": mode}
 
 
 def talk_ask(body):
@@ -1209,6 +1269,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, decide_ask(body))
             if path == "/api/asks/dismiss-all":
                 return self._send(200, dismiss_all_asks(body))
+            if path == "/api/asks/open":
+                return self._send(200, open_ask(body))
             if path == "/api/asks/talk":
                 return self._send(200, talk_ask(body))
             if path == "/api/open-file":

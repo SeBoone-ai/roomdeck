@@ -901,22 +901,10 @@ class ChatView {
   }
 
   async fetchChoices(cli) {
-    this._choicesCache = this._choicesCache || {};
-    const cached = this._choicesCache[cli];
-    if (cached && Date.now() - cached.at < 30000) return cached.data;
-    try {
-      const qs = new URLSearchParams({ cli: cli || 'claude' });
-      if (this.room) qs.set('room', this.room);
-      const res = await fetch(`api/choices?${qs.toString()}`);
-      if (res.ok) {
-        const data = await res.json();
-        this._choicesCache[cli] = { at: Date.now(), data };
-        return data;
-      }
-    } catch {}
-    const fallbackModels = (typeof SHARED_MODEL_OPTIONS !== 'undefined' && SHARED_MODEL_OPTIONS[cli]) || [];
-    const fallbackEfforts = (typeof SHARED_EFFORT_OPTIONS !== 'undefined' && SHARED_EFFORT_OPTIONS[cli]) || ['low', 'medium', 'high'];
-    return { cli, models: fallbackModels, efforts: fallbackEfforts };
+    const key = cli || 'claude';
+    const fallbackModels = (typeof SHARED_MODEL_OPTIONS !== 'undefined' && SHARED_MODEL_OPTIONS[key]) || [];
+    const fallbackEfforts = (typeof SHARED_EFFORT_OPTIONS !== 'undefined' && SHARED_EFFORT_OPTIONS[key]) || ['low', 'medium', 'high'];
+    return { cli: key, models: fallbackModels, efforts: fallbackEfforts };
   }
 
   async toggleModelPopup() {
