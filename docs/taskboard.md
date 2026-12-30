@@ -1,10 +1,11 @@
-# Bundled TaskBoard (Optional)
+# Bundled TaskBoard
 
-RoomDeck v0.4.0 includes a lightweight, local-only TaskBoard built on Python 3 stdlib, SQLite, and vanilla JavaScript. No extra server, port, or external runtime dependency is required.
+RoomDeck includes a lightweight, local-only TaskBoard built on Python 3 stdlib, SQLite, and vanilla JavaScript. No extra server, port, or external runtime dependency is required.
 
 ## Defaults
 
-- **OFF by default** for both fresh installs and upgrades from v0.3.0.
+- **Fresh launcher installs (`sh launch.sh` / `.\launch.ps1`)**: Enabled automatically (`"taskboard": {"enabled": true}` is written into `~/.config/roomdeck/config.json` as part of `stack.mode: "full"`).
+- **Upgrades from v0.5.0 & manual direct server runs**: OFF when the key is missing (`sh launch.sh --full` enables it while keeping any explicit `false` value).
 - While OFF, the TaskBoard link is hidden, `/board` and `/api/board/*` return `404`, and no SQLite database is created.
 
 ## Enable TaskBoard

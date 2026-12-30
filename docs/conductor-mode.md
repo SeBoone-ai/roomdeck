@@ -1,9 +1,10 @@
-# Conductor Mode Setup Guide (Talk -> Conductor -> Worker)
+# Conductor Mode Setup Guide (Talk -> Conductor -> Project Room -> Worker)
 
-RoomDeck works out of the box as a single-room deck (`main`). When you want to keep your front-desk conversation clean while running parallel coding, research, or review tasks, enable **Conductor Mode**:
+RoomDeck can run as a single-room deck (`--simple`). By default on fresh launcher installs (`stack.mode: "full"`), RoomDeck splits work across four roles so your front-desk conversation stays clean while running parallel coding, research, or review tasks:
 
 - **`main` (Talk)**: Front desk with the user. Discusses goals, renders one-click choices, reviews **Remind** cards, and hands off concrete tasks via `roomdeck-topics direct-pass`.
 - **`conductor`**: Pure coordinator. Accepts `PASS` tickets, prepares isolated `git worktree` checkouts and briefs, opens `room-N` workers, tracks `ACK` / `RPT` / `RELEASE`, and keeps `status.md` up to date.
+- **`pj-<12hex>` (Project Room)**: Lasting room for one TaskBoard project. Owns the project's `handoff.md`, `inbox.jsonl`, worker requests, and routine worker questions (escalating user decisions to Remind).
 - **`room-1`, `room-2`, ... (Workers)**: Single-task owners. Execute and verify in isolation, escalate blocking user decisions to **Remind** via `roomdeck-ask`, and finish with `roomdeck-topics report ... RPT ... --proposal-json`.
 
 ## 1. Stack Modes & Bootstrap
@@ -24,9 +25,10 @@ You can also open `conductor` manually at any time:
 
 ## 2. Skills & CLI Wrappers Across AI Harnesses
 
-`install.py` automatically installs the three bundled skills without overwriting existing files:
+`install.py` automatically installs the four bundled skills without overwriting existing files:
 - `roomdeck-talk` -> `~/.agents/skills/roomdeck-talk/SKILL.md` (and `~/.claude/skills/...` when `~/.claude` exists)
 - `roomdeck-conductor` -> `~/.agents/skills/roomdeck-conductor/SKILL.md`
+- `roomdeck-project` -> `~/.agents/skills/roomdeck-project/SKILL.md`
 - `roomdeck-worker` -> `~/.agents/skills/roomdeck-worker/SKILL.md`
 
 Set `ROOMDECK_SKIP_SKILLS=1` before running `launch.sh` if you prefer to manage skill files yourself.
@@ -38,7 +40,7 @@ Set `ROOMDECK_SKIP_SKILLS=1` before running `launch.sh` if you prefer to manage 
 
 ### Any-cwd CLI wrappers
 
-Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomdeck-ask`, `roomdeck-board`, and `roomdeck-conductor-step` are on `PATH` and work from any project or worktree directory. Outside a RoomDeck room, invoke them directly from `~/.local/share/roomdeck/current/bin/` (or `<repo>/bin/`).
+Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomdeck-ask`, `roomdeck-board`, `roomdeck-project`, and `roomdeck-conductor-step` are on `PATH` and work from any project or worktree directory. Outside a RoomDeck room, invoke them directly from `~/.local/share/roomdeck/current/bin/` (or `<repo>/bin/`).
 
 | Command | Purpose |
 |---|---|
@@ -53,8 +55,9 @@ Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomd
 | `roomdeck-room send <room-N> "<line>"` | Send a line (and Enter) to another room |
 | `roomdeck-room ls [--json]` / `classify <room-N>` / `close <room-N>` | List, inspect, or close rooms |
 | `roomdeck-ask add --from <room-N> --room <room-N> --yes "..." --no "..." "<q>"` | Queue a Remind decision card (`--kind notice` for an informational notice; `--source-task-id` links to TaskBoard) |
-| `roomdeck-board ...` | Manage the optional bundled TaskBoard (requires `"taskboard": {"enabled": true}`; see [docs/taskboard.md](taskboard.md)) |
-| `roomdeck-conductor-step [--once] [--force] [--dry-run] [--status] [--json]` | Run one opt-in conductor maintenance pass (notice flush, PASS drain, done settle, orphan & idle handover close) |
+| `roomdeck-board ...` | Manage the bundled TaskBoard (requires `"taskboard": {"enabled": true}`; see [docs/taskboard.md](taskboard.md)) |
+| `roomdeck-project <ls\|wake\|rest\|assign\|finish\|request-worker\|answer\|escalate>` | Manage lasting `pj-...` project rooms (requires both `taskboard.enabled` and `project_rooms.enabled`) |
+| `roomdeck-conductor-step [--once] [--force] [--dry-run] [--status] [--json]` | Run one conductor maintenance pass (notice flush, PASS drain, done settle, orphan & idle handover close) |
 
 ## 3. Optional `CLAUDE.md` / `AGENTS.md` Snippet
 
@@ -67,9 +70,9 @@ In full mode, RoomDeck already delivers role cards automatically without modifyi
 - In `room-N` workers, follow the `roomdeck-worker` skill: send `ACK` on receipt, work and verify in isolation, escalate blocking user decisions via `roomdeck-ask add`, and finish with `roomdeck-topics report <room-N> RPT <task-key> "done art=..." --proposal-json <file>` (or `--no-proposal-reason`). Never close your own room.
 ```
 
-## 4. Opt-in Conductor Automation (OFF by Default)
+## 4. Conductor Automation (ON on Fresh Install; OFF When Keys Are Missing)
 
-All autonomous room-closing and notice-batching features are **OFF by default** so RoomDeck never closes rooms or delays messages unless you opt in via `~/.config/roomdeck/config.json`:
+Fresh `sh launch.sh` installs write the automation keys below into `~/.config/roomdeck/config.json` automatically. Upgrades from v0.5.0, `--simple` configs, and direct `python3 -m roomdeck.server` runs keep missing keys **OFF** until you run `sh launch.sh --full` or add them to `~/.config/roomdeck/config.json`:
 
 ```json
 {
