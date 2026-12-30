@@ -24,8 +24,7 @@ class V040GuardsTests(unittest.TestCase):
             home = pathlib.Path(tmp)
             pres = str(home / "presence" / "11111111-1111-1111-1111-111111111111.lock")
             conv_db = str(home / "conversations" / "22222222-2222-2222-2222-222222222222.db")
-            with mock.patch.object(os, "listdir", return_value=["3", "4"]), \
-                 mock.patch.object(os, "readlink", side_effect=lambda p: pres if p.endswith("/3") else conv_db):
+            with mock.patch.object(chat.sysinfo, "open_files", return_value=[pres, conv_db]):
                 found = chat.open_conversations([12345], home)
             self.assertEqual(found, {"11111111-1111-1111-1111-111111111111"})
 

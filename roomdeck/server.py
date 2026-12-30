@@ -60,6 +60,10 @@ KEYS = {
     "PageUp",
     "PageDown",
     "M-Enter",
+    "S-Left",
+    "y",
+    "a",
+    *(str(n) for n in range(1, 10)),
     *(f"F{n}" for n in range(1, 13)),
     *(f"C-{c}" for c in "abcdefghijklmnopqrstuvwxyz"),
 }

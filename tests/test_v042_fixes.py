@@ -3,11 +3,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from roomdeck import room, server
+from roomdeck import hooks, room, server
 from roomdeck.chatlog import codex
 
 ROOT = Path(__file__).resolve().parent.parent
 DECK_JS = ROOT / "roomdeck" / "static" / "deck.js"
+CHAT_JS = ROOT / "roomdeck" / "static" / "chat.js"
 
 
 class TestV042DeckJsInvariants(unittest.TestCase):
@@ -66,8 +67,16 @@ class TestV042DeckJsInvariants(unittest.TestCase):
         m = re.search(r"async closePersonalRoom\([^)]*\) \{(.*?)\n  \},", self.text, re.S)
         self.assertIsNotNone(m)
         body = m.group(1)
-        self.assertIn("id: row?.id", body)
+        self.assertIn("id: sessionRef || row?.id", body)
         self.assertNotIn("this.roomId", body)
+        self.assertNotIn("session_ref", body)
+
+    def test_frontend_uses_id_not_session_ref_and_stop_sends_array(self):
+        self.assertNotIn("session_ref", self.text)
+        chat_text = CHAT_JS.read_text(encoding="utf-8")
+        self.assertNotIn("session_ref", chat_text)
+        self.assertIn("keys: ['Escape']", chat_text)
+        self.assertIn("id: target.sessionRef", chat_text)
 
 
 class TestV042CodexSubmitWait(unittest.TestCase):
@@ -128,6 +137,46 @@ class TestV042CodexAgentsMdFilter(unittest.TestCase):
         self.assertEqual(events[0]["kind"], "user")
         self.assertEqual(events[0]["text"], "Please check README.md")
         self.assertTrue(parser.open_turn)
+
+    def test_keeps_plain_agents_md_heading_without_instructions_tag(self):
+        parser = codex.Parser()
+        text = "# AGENTS.md instructions\nPlease summarize this section."
+        events = parser.feed({
+            "type": "response_item",
+            "timestamp": "2026-12-30T03:00:02Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": text}],
+            },
+        })
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["kind"], "user")
+        self.assertEqual(events[0]["text"], text)
+        self.assertTrue(parser.open_turn)
+
+
+class TestV042KeysAndHooks(unittest.TestCase):
+    def test_keys_allowlist_includes_question_and_approval_keys(self):
+        for key in (*[str(n) for n in range(1, 10)], "y", "a", "S-Left"):
+            self.assertIn(key, server.KEYS)
+
+    def test_effective_approval_skips_question_tools(self):
+        for tool in ("AskUserQuestion", "request_user_input_async", "request_user_input", "ask_question"):
+            with mock.patch.object(
+                hooks,
+                "read_hook",
+                return_value={"status": "approval", "cli": "claude", "tool": tool, "ts": 100.0},
+            ):
+                self.assertIsNone(hooks.effective_approval("room-1", open_turn=True))
+        with mock.patch.object(
+            hooks,
+            "read_hook",
+            return_value={"status": "approval", "cli": "claude", "tool": "Bash", "summary": "ls", "ts": 100.0},
+        ):
+            act = hooks.effective_approval("room-1", open_turn=True)
+            self.assertIsNotNone(act)
+            self.assertEqual(act["tool"], "Bash")
 
 
 class TestV042CodexUpdatePrompt(unittest.TestCase):

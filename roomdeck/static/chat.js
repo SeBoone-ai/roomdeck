@@ -729,7 +729,7 @@ class ChatView {
       await fetch('api/keys', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room: target.room, session_ref: target.sessionRef, keys: 'Escape' }),
+        body: JSON.stringify({ room: target.room, id: target.sessionRef, keys: ['Escape'] }),
       });
       this.showComposerNote('Sent interrupt (Esc)');
     } catch {

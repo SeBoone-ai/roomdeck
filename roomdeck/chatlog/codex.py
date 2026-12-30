@@ -132,7 +132,7 @@ class Parser:
         if not cleaned:
             return []
         if role == "user":
-            if AGENTS_MD_INSTRUCTIONS_RE.match(cleaned):
+            if AGENTS_MD_INSTRUCTIONS_RE.match(cleaned) and "<INSTRUCTIONS>" in cleaned:
                 return []
             shell_match = USER_SHELL_CMD_RE.match(cleaned)
             if shell_match:

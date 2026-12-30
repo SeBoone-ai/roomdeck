@@ -72,7 +72,7 @@ class LaunchTest(unittest.TestCase):
         app = self.source / "roomdeck/server.py"
         with app.open("a") as stream:
             stream.write("\n# Test build\n")
-        (self.home / "bin/codex").symlink_to("/bin/true")
+        (self.home / "bin/codex").symlink_to(shutil.which("true"))
         self.launch()
         updated = self.api()
         self.assertNotEqual(updated["buildId"], initial["buildId"])

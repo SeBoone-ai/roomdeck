@@ -137,10 +137,10 @@ const deck = vm.runInContext('deck', ctx);
 
 deck.conductor = true;
 deck.rooms = [
-  {{ name: 'main', room: true, label: 'Talk', state: 'input', client: 'claude', session_ref: 's0' }},
-  {{ name: 'conductor', room: true, label: 'Conductor', state: 'input', client: 'claude', session_ref: 's1' }},
-  {{ name: 'room-1', room: true, label: 'Idle task', state: 'standby', client: 'claude', session_ref: 's2' }},
-  {{ name: 'room-2', room: true, label: 'Waiting task', state: 'approval', client: 'claude', session_ref: 's3' }},
+  {{ name: 'main', room: true, label: 'Talk', state: 'input', client: 'claude', id: 's0' }},
+  {{ name: 'conductor', room: true, label: 'Conductor', state: 'input', client: 'claude', id: 's1' }},
+  {{ name: 'room-1', room: true, label: 'Idle task', state: 'standby', client: 'claude', id: 's2' }},
+  {{ name: 'room-2', room: true, label: 'Waiting task', state: 'approval', client: 'claude', id: 's3' }},
 ];
 deck.asks = [];
 deck.panes = [];

@@ -216,9 +216,7 @@ async function pump() {
     let ok = false;
     try {
       const payload = item.kind === 'keys' ? { room: item.room, keys: item.value } : { room: item.room, text: item.value };
-      if (item.sessionRef) payload.session_ref = item.sessionRef;
-      const rid = item.pane?.deck?.roomId?.(item.room);
-      if (rid) payload.id = rid;
+      if (item.sessionRef) payload.id = item.sessionRef;
       const endpoint = item.kind === 'submit' ? 'api/submit' : (item.kind === 'text' ? 'api/text' : 'api/keys');
       await post(endpoint, payload);
       ok = true;
@@ -755,7 +753,7 @@ class Pane {
       if (!this.isCurrent(target)) return;
       this.resizeInFlight = true;
       this.lastResizeAt = Date.now();
-      post('api/resize', { room: target.room, session_ref: target.sessionRef, cols: dim.cols, rows: dim.rows })
+      post('api/resize', { room: target.room, id: target.sessionRef, cols: dim.cols, rows: dim.rows })
         .catch(err => {
           if (this.isCurrent(target)) {
             this.size = '';
@@ -880,7 +878,7 @@ class Pane {
     const target = this.captureTarget();
     if (!target.room || !target.sessionRef) return { ok: false, error: 'Target room not found' };
     try {
-      const payload = { room: target.room, session_ref: target.sessionRef, action_id: actionId, choice };
+      const payload = { room: target.room, id: target.sessionRef, action_id: actionId, choice };
       if (text) payload.text = text;
       if (expectedCommand) payload.expected_command = expectedCommand;
       const r = await fetch('api/chat/respond', {
@@ -919,7 +917,7 @@ class Pane {
     let request;
     try { request = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
     if (!request || request.action !== action || (this.deck.topicGeneration && request.generation !== this.deck.topicGeneration)) {
-      request = {action, room: 'main', session_ref: target.sessionRef, generation: this.deck.topicGeneration, source: this.deck.topicSource};
+      request = {action, room: 'main', id: target.sessionRef, generation: this.deck.topicGeneration, source: this.deck.topicSource};
     }
     sessionStorage.setItem(storageKey, JSON.stringify(request));
     this.topicBusy = true;
@@ -1244,7 +1242,7 @@ class Pane {
     const label = prompt(`Name for ${roomDisplayName(target.room)}`, current);
     if (label === null) return;
     try {
-      await post('api/label', { room: target.room, session_ref: target.sessionRef, label });
+      await post('api/label', { room: target.room, id: target.sessionRef, label });
       await this.deck.refresh();
     } catch (err) {
       if (this.isCurrent(target)) this.fail(err.message);
@@ -2007,7 +2005,7 @@ const deck = {
       rerender();
     }
     const target = (res && res.room) || preTarget;
-    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.session_ref) || null);
+    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.id) || null);
   },
 
   async talkAsk(a) {
@@ -2030,7 +2028,7 @@ const deck = {
       this.renderRemindView();
       }
     const target = (res && res.room) || 'main';
-    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.session_ref) || null);
+    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.id) || null);
   },
 
   isRemindQuestionAction(act) {
@@ -2225,7 +2223,7 @@ const deck = {
   },
 
   roomRef(name) {
-    return this.rooms.find(r => r.name === name)?.session_ref || null;
+    return this.rooms.find(r => r.name === name)?.id || null;
   },
 
   openRoom(name, pane, sessionRef = null) {
@@ -2660,13 +2658,13 @@ const deck = {
         left.append(el('span', '', `${idx + 1}. ${label}${opt.description ? ` — ${opt.description}` : ''}`));
         btn.append(left);
         if (isRec) btn.append(el('span', 'pill-mini pill-next', 'Recommended'));
-        btn.onclick = () => submitRoomReply({ room: r.name, session_ref: r.session_ref, action_id: act.id, choice: String(idx + 1) });
+        btn.onclick = () => submitRoomReply({ room: r.name, id: r.id, action_id: act.id, choice: String(idx + 1) });
         choicesEl.appendChild(btn);
       });
       freeSend.onclick = () => {
         const text = freeInput.value.trim();
         if (!text) return;
-        submitRoomReply({ room: r.name, session_ref: r.session_ref, action_id: act.id, choice: 'custom', text });
+        submitRoomReply({ room: r.name, id: r.id, action_id: act.id, choice: 'custom', text });
       };
       roomBtn.hidden = false;
       roomBtn.onclick = () => { close(); this.jumpToRoomFromCard(r.name, false); };
@@ -2954,10 +2952,10 @@ const deck = {
       if (isPrivate && isPersonalWorkRoom(name)) {
         const button = rowButton(ICONS.power, 'row-close', `Close ${name}`, async () => {
           try {
-            await this.closePersonalRoom(name, byName[name].session_ref);
+            await this.closePersonalRoom(name, byName[name].id);
           } catch (err) { alert(err.message); }
         });
-        button.disabled = !byName[name]?.session_ref;
+        button.disabled = !byName[name]?.id;
         item.appendChild(button);
       }
       item.onclick = onClick;
@@ -3198,7 +3196,7 @@ const deck = {
         : `Close ${target}? This ends the session.`;
       if (!confirm(msg)) return;
     }
-    await post('api/close', { room: name, session_ref: sessionRef, id: row?.id });
+    await post('api/close', { room: name, id: sessionRef || row?.id });
     for (const p of this.panes.filter(p => p.room === name && p.sessionRef === sessionRef)) {
       this.removePane(p);
     }
@@ -3345,7 +3343,7 @@ const deck = {
         if (!role) store.set('recentDirs', [dir, ...recent.filter(d => d !== dir)].slice(0, 5));
         dialog.close();
         await this.refresh();
-        this.openRoom(data.room, (caseItem || splitIfFull) ? this.targetPane() : null, data.session_ref || null);
+        this.openRoom(data.room, (caseItem || splitIfFull) ? this.targetPane() : null, data.id || null);
       } catch (err) {
         document.getElementById('new-error').textContent = err.message;
       }
