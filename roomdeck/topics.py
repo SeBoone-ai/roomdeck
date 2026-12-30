@@ -171,7 +171,7 @@ def _parse_direct_pass_fields(why=None, ctx=None, out=None, done=None, file_path
 
 
 def _deliver_line(target_room, line):
-    if room.tmux("has-session", "-t", f"={target_room}").returncode != 0:
+    if not room.is_ready_for_input(target_room):
         return False
     send = room.tmux("send-keys", "-t", f"={target_room}:", "-l", "--", line)
     if send.returncode != 0:
@@ -179,6 +179,125 @@ def _deliver_line(target_room, line):
     time.sleep(0.05)
     enter = room.tmux("send-keys", "-t", f"={target_room}:", "Enter")
     return enter.returncode == 0
+
+
+def outbox_path():
+    return folder() / "outbox.json"
+
+
+def read_outbox():
+    data = read_json(outbox_path(), [])
+    return [r for r in data if isinstance(r, dict) and r.get("id")] if isinstance(data, list) else []
+
+
+def _save_outbox(items):
+    atomic(outbox_path(), json.dumps(items, ensure_ascii=False, indent=2))
+
+
+def enqueue_outbox(entry_id, target_room, line, *, session_ref="", ts=None):
+    """Idempotently append a message to the persistent delivery outbox."""
+    if not entry_id or not target_room or not line:
+        raise ValueError("outbox entry requires id, target_room, and line")
+    with locked("outbox"):
+        items = read_outbox()
+        if any(it.get("id") == entry_id for it in items):
+            return False
+        items.append({
+            "id": str(entry_id),
+            "target": str(target_room),
+            "session_ref": str(session_ref or ""),
+            "line": str(line),
+            "ts": time.time() if ts is None else float(ts),
+        })
+        _save_outbox(items)
+        return True
+
+
+def _parse_iso_ts(raw):
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    from datetime import datetime, timezone
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _room_exists(name):
+    return bool(room.is_room(name) and room.tmux("has-session", "-t", f"={name}").returncode == 0)
+
+
+def _room_created_epoch(name):
+    for row in room.sessions():
+        if row.get("name") == name:
+            try:
+                return float(row.get("created") or 0)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def resolve_ask_target(item, *, fallback_order=(room.CONDUCTOR, room.MAIN)):
+    """Return (target_room, original_closed) without routing into a reused room."""
+    owner = str(item.get("room") or item.get("from") or room.CONDUCTOR).strip()
+    expected_ref = str(item.get("session_ref") or "").strip()
+    if owner and _room_exists(owner):
+        if expected_ref:
+            if room.session_ref(owner) == expected_ref:
+                return owner, False
+        else:
+            card_ts = _parse_iso_ts(item.get("created_at") or item.get("ts"))
+            room_ts = _room_created_epoch(owner)
+            if card_ts is None or room_ts is None or room_ts <= card_ts:
+                return owner, False
+    for cand in fallback_order:
+        if cand != owner and _room_exists(cand):
+            return cand, True
+    if fallback_order:
+        return fallback_order[0], True
+    return room.CONDUCTOR, True
+
+
+def flush_outbox(deliver_fn=None, *, only_id=None, only_target=None):
+    """Deliver queued outbox entries in per-room order; drop each only on success."""
+    send = deliver_fn or _deliver_line
+    sent_ids = []
+    blocked_targets = set()
+    with locked("outbox"):
+        items = read_outbox()
+        if not items:
+            return {"status": "empty", "sent": []}
+        remaining = []
+        changed = False
+        for it in items:
+            eid = str(it.get("id") or "")
+            target = str(it.get("target") or "")
+            line = str(it.get("line") or "")
+            if (only_id and eid != only_id) or (only_target and target != only_target):
+                remaining.append(it)
+                continue
+            if target in blocked_targets:
+                remaining.append(it)
+                continue
+            expected_ref = str(it.get("session_ref") or "").strip()
+            if expected_ref and _room_exists(target) and room.session_ref(target) != expected_ref:
+                fallback = room.CONDUCTOR if _room_exists(room.CONDUCTOR) else room.MAIN
+                target = fallback if fallback != target else room.MAIN
+                line = f"{line} (original room closed)" if "(original room closed)" not in line else line
+            if send(target, line):
+                sent_ids.append(eid)
+                changed = True
+            else:
+                blocked_targets.add(str(it.get("target") or ""))
+                remaining.append(it)
+        if changed:
+            _save_outbox(remaining)
+    return {"status": "sent" if sent_ids else "waiting", "sent": sent_ids, "remaining": len(remaining)}
 
 
 def direct_pass(why=None, ctx=None, out=None, done=None, *, file_path=None, ref=None, source=None, deliver=None):

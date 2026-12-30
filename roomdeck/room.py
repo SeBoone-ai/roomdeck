@@ -602,6 +602,50 @@ def classify(session):
     return classify_from(session)
 
 
+_AUTO_READY_CLIENTS = frozenset({"claude", "codex", "agy"})
+
+
+def readiness_reason(session):
+    """Return '' when session may receive automatic input, else a short block reason."""
+    from . import chat
+    if tmux("has-session", "-t", f"={session}").returncode != 0:
+        return "missing"
+    try:
+        facts = pane_facts(session)
+    except Exception:
+        return "unknown"
+    if facts["dead"] or (facts["started"] and facts["exit"] != ""):
+        return "failed" if facts["exit"] not in ("", "0") else "ended"
+    kind = kind_of(session)
+    cli = base_client(kind)
+    if cli not in _AUTO_READY_CLIENTS:
+        return "unsupported_client"
+    try:
+        status = chat.room_status(session)
+    except Exception:
+        return "unknown"
+    if status.get("pending_action"):
+        return "pending_action"
+    try:
+        state = classify_from(session, facts=facts, kind=kind, status=status)
+    except Exception:
+        return "unknown"
+    if state in ("ended", "failed", "unknown", "approval"):
+        return state
+    if cli in ("claude", "codex"):
+        if not hooks.read_session(session):
+            return "not_started"
+    elif cli == "agy":
+        if not status.get("bound"):
+            return "not_started"
+    return ""
+
+
+def is_ready_for_input(session):
+    """True only when an AI room is running, started, and free of blocking dialogs."""
+    return readiness_reason(session) == ""
+
+
 def close_room(room, force=False, identity=None):
     check_room(room)
     if tmux("has-session", "-t", f"={room}").returncode:
