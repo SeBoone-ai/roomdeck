@@ -417,6 +417,7 @@ def room_rows():
         action = effective_action(row["name"], status)
         rows.append(dict(
             row,
+            ref=room.room_ref(row.get("id") or ""),
             draft=("draft-" + row["id"]) in buffers,
             client=kind,
             cli=status.get("cli") or kind,
@@ -1026,7 +1027,7 @@ class Handler(BaseHTTPRequestHandler):
                     extra={"Content-Security-Policy": csp},
                 )
             if path.startswith("/api/board/"):
-                code, payload = board_api.handle_get(path, query)
+                code, payload = board_api.handle_get(path, query, effective_action_fn=effective_action)
                 return self._send(code, payload)
             if path.startswith("/static/"):
                 name = path.removeprefix("/static/")
@@ -1066,6 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
                     "runtime": {"os": platform.system(), "distro": os.environ.get("WSL_DISTRO_NAME", "")},
                     "clients": room.available_clients(),
                     "taskClients": room.task_clients(),
+                    "taskboardEnabled": board_enabled(),
                     "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                     "home": str(Path.home()),
                     "commands": load_commands(),
@@ -1144,7 +1146,14 @@ class Handler(BaseHTTPRequestHandler):
                     role,
                     permission_mode=perm_mode,
                 )
-                return self._send(200, {"room": name})
+                ref = ""
+                try:
+                    match = next((r for r in room.sessions() if r.get("name") == name), None)
+                    if match:
+                        ref = room.room_ref(match.get("id") or "")
+                except (room.RoomError, OSError, subprocess.TimeoutExpired):
+                    ref = ""
+                return self._send(200, {"room": name, "ref": ref})
             if path == "/api/asks/decide":
                 return self._send(200, decide_ask(body))
             if path == "/api/asks/dismiss-all":

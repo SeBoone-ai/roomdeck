@@ -5,6 +5,7 @@ import hashlib
 import tempfile
 import uuid
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -199,6 +200,12 @@ class InputTarget:
         if result.stdout.rstrip() == "room-changed" or "can't find pane" in result.stderr:
             raise RoomError("The room changed before input arrived.", EXIT_UNAVAILABLE)
         return result
+
+
+def room_ref(identity):
+    """Return a short non-reversible identifier for one life of a room."""
+    raw = str(identity or "")
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12] if raw else ""
 
 
 def input_target(name, identity):

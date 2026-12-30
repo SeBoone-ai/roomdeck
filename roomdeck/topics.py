@@ -251,7 +251,7 @@ def route(key, output, owner, after=None, **meta):
         prev = jobs.get(key)
         if isinstance(prev, dict) and prev.get("handover_path"):
             entry["prior_handover_path"] = prev["handover_path"]
-        if isinstance(prev, dict) and prev.get("board_task") and "board_task" not in meta:
+        if isinstance(prev, dict) and prev.get("board_task") and meta.get("board_task") is None:
             entry["board_task"] = prev["board_task"]
         for mk, mv in meta.items():
             if mv is not None:

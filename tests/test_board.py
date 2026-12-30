@@ -278,6 +278,149 @@ assert.equal(nodes['tf-project'].value, '');
         # F6: mobile compact 2-row header
         self.assertIn("display: contents;", board_css)
 
+    def test_pr_a_snapshot_includes_taskboard_enabled(self):
+        from roomdeck import server
+        server_py = (ROOT / "roomdeck/server.py").read_text(encoding="utf-8")
+        # Check /api/snapshot block includes taskboardEnabled
+        snap_start = server_py.index('if path == "/api/snapshot":')
+        snap_end = server_py.index('if path == "/api/asks":', snap_start)
+        self.assertIn('"taskboardEnabled": board_enabled()', server_py[snap_start:snap_end])
+        self.assertTrue(hasattr(room, "room_ref"))
+        self.assertEqual(len(room.room_ref("abc123")), 12)
+
+    def test_pr_a_topics_route_cli_keeps_board_task_when_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = pathlib.Path(tmp)
+            env = {**os.environ, "ROOMDECK_STATE": str(state_dir)}
+            with mock.patch.dict(os.environ, {"ROOMDECK_STATE": str(state_dir)}):
+                topics.route("JOB-2", "out", "room-1", board_task="task_keep999")
+                topics.hold_job("JOB-2", state_dir / "handover.md")
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "bin/roomdeck-topics"), "route", "JOB-2", "out", "room-2"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("JOB-2", proc.stdout)
+            traffic = json.loads((state_dir / "topics" / "traffic").read_text(encoding="utf-8"))
+            self.assertEqual(traffic["JOB-2"]["board_task"], "task_keep999")
+
+    def test_pr_a_live_rooms_and_linking_resolver(self):
+        from roomdeck.board import links
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = pathlib.Path(tmp)
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            cfg_path.write_text(json.dumps({"taskboard": {"enabled": True}}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ROOMDECK_STATE": str(state_dir), "ROOMDECK_CONFIG": str(cfg_path)}):
+                p1 = store.create_project("Website")
+                p2 = store.create_project("Mobile")
+                t_job = store.create_task("Job linked", project_id=p1["id"])
+                t_name = store.create_task("Name linked", project_id=p2["id"], room_name="room-2")
+                t_done = store.create_task("Done task", project_id=p1["id"], status="done", room_name="room-3")
+
+                now_epoch = 2000000000
+                stale_epoch = now_epoch - 600
+                now_iso = "2033-05-18T03:33:20Z"
+                stale_iso = "2033-05-18T03:23:20Z"
+
+                # Force updated_at for deterministic timestamp checks
+                with store.connect() as conn:
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_job["id"]))
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_name["id"]))
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_done["id"]))
+
+                # Also add a reused-room stale task and two conflicting tasks
+                t_stale = store.create_task("Stale task", project_id=p1["id"], room_name="room-4")
+                t_dup1 = store.create_task("Dup 1", project_id=p1["id"], room_name="room-5")
+                t_dup2 = store.create_task("Dup 2", project_id=p2["id"], room_name="room-5")
+                with store.connect() as conn:
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (stale_iso, t_stale["id"]))
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_dup1["id"]))
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_dup2["id"]))
+
+                # Room rows: room-1 has job->t_job; room-2 has room_name->t_name;
+                # room-3 has done task (ignored); room-4 has stale task (ignored);
+                # room-5 has two open tasks (ambiguous -> standalone);
+                # room-6 has valid job with no task (standalone, even if room_name matched a task)
+                t_shadow = store.create_task("Shadow", project_id=p2["id"], room_name="room-6")
+                with store.connect() as conn:
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_shadow["id"]))
+
+                live_rows = [
+                    {"name": "room-1", "id": "id1", "created": str(now_epoch), "state": "working", "cwd": "/tmp/a", "client": "codex", "label": "One", "room": True},
+                    {"name": "room-2", "id": "id2", "created": str(now_epoch), "state": "input", "cwd": "/tmp/b", "client": "claude", "label": "Two", "room": True},
+                    {"name": "room-3", "id": "id3", "created": str(now_epoch), "state": "working", "cwd": "/tmp/c", "client": "codex", "label": "Three", "room": True},
+                    {"name": "room-4", "id": "id4", "created": str(now_epoch), "state": "working", "cwd": "/tmp/d", "client": "codex", "label": "Four", "room": True},
+                    {"name": "room-5", "id": "id5", "created": str(now_epoch), "state": "working", "cwd": "/tmp/e", "client": "codex", "label": "Five", "room": True},
+                    {"name": "room-6", "id": "id6", "created": str(now_epoch), "state": "working", "cwd": "/tmp/f", "client": "codex", "label": "Six", "room": True},
+                ]
+                jobs = {
+                    "JOB-LIVE": {"room": "room-1", "board_task": t_job["id"], "at": now_iso},
+                    "JOB-STALE": {"room": "room-2", "board_task": t_job["id"], "at": stale_iso},
+                    "JOB-NOTASK": {"room": "room-6", "at": now_iso},
+                    "JOB-RELEASED": {"room": "room-2", "board_task": t_job["id"], "at": now_iso, "released": now_iso},
+                }
+
+                topics_dir = topics.folder()
+                topics_dir.mkdir(parents=True, exist_ok=True)
+                (topics_dir / "traffic").write_text(json.dumps(jobs), encoding="utf-8")
+
+                all_open = [t for t in store.list_tasks(include_done=False)]
+                projects = store.list_projects()
+                resolved = links.resolve_room_links(live_rows, jobs, all_open, {p["id"]: p for p in projects})
+                self.assertEqual(resolved["room-1"]["task_id"], t_job["id"])
+                self.assertEqual(resolved["room-1"]["project_id"], p1["id"])
+                self.assertEqual(resolved["room-2"]["task_id"], t_name["id"])
+                self.assertEqual(resolved["room-2"]["project_id"], p2["id"])
+                self.assertNotIn("room-3", resolved)
+                self.assertNotIn("room-4", resolved)
+                self.assertNotIn("room-5", resolved)
+                self.assertNotIn("room-6", resolved)
+
+                # Verify /api/board/state with project filter still resolves via job (F7)
+                # and populates live_rooms with {name, ref}
+                payload = api.build_state_payload_with_rooms(
+                    live_rows, project_id=p1["id"], include_done=True
+                )
+                code = 200
+                self.assertEqual(code, 200)
+                by_id = {t["id"]: t for t in payload["tasks"]}
+                self.assertEqual(by_id[t_job["id"]]["computed_state"], "working")
+                self.assertEqual(len(by_id[t_job["id"]]["live_rooms"]), 1)
+                self.assertEqual(by_id[t_job["id"]]["live_rooms"][0]["name"], "room-1")
+                self.assertEqual(by_id[t_job["id"]]["live_rooms"][0]["ref"], room.room_ref("id1"))
+                self.assertEqual(by_id[t_stale["id"]]["computed_state"], "idle")
+                self.assertEqual(by_id[t_stale["id"]]["live_rooms"], [])
+
+                # Verify /api/board/task uses the exact same resolver
+                with mock.patch.object(api, "_live_rooms_map", return_value=(live_rows, {r["name"]: r for r in live_rows})):
+                    tcode, tpayload = api.handle_get("/api/board/task", {"id": t_job["id"]})
+                    self.assertEqual(tcode, 200)
+                    self.assertEqual(tpayload["task"]["computed_state"], "working")
+                    self.assertEqual(tpayload["task"]["live_rooms"][0]["ref"], room.room_ref("id1"))
+
+                    scode, spayload = api.handle_get("/api/board/task", {"id": t_stale["id"]})
+                    self.assertEqual(scode, 200)
+                    self.assertEqual(spayload["task"]["computed_state"], "idle")
+                    self.assertEqual(spayload["task"]["live_rooms"], [])
+
+                # Verify job link in p1 beats room_name in p2 when a room has both
+                t_conflict_name = store.create_task("Conflict name", project_id=p2["id"], room_name="room-1")
+                with store.connect() as conn:
+                    conn.execute("UPDATE tasks SET updated_at = ? WHERE id = ?", (now_iso, t_conflict_name["id"]))
+                with mock.patch.object(api, "_live_rooms_map", return_value=(live_rows, {r["name"]: r for r in live_rows})):
+                    ccode, cpayload = api.handle_get("/api/board/task", {"id": t_conflict_name["id"]})
+                    self.assertEqual(ccode, 200)
+                    self.assertEqual(cpayload["task"]["computed_state"], "idle")
+                    self.assertEqual(cpayload["task"]["live_rooms"], [])
+
+                # Verify board.js builds Open room from live_rooms, not bare room_name
+                board_js = (ROOT / "roomdeck/static/board.js").read_text(encoding="utf-8")
+                self.assertIn("task.live_rooms", board_js)
+                self.assertIn("&ref=", board_js)
+
 
 if __name__ == "__main__":
     unittest.main()

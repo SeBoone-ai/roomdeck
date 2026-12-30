@@ -1,29 +1,58 @@
 """HTTP request handlers for the bundled RoomDeck TaskBoard."""
 from __future__ import annotations
 
-from typing import Any
+import subprocess
+from typing import Any, Callable
 
 from .. import ask_store, room, topics
-from . import is_enabled, state, store
+from . import is_enabled, links, state, store
 
 
-def _live_rooms_map() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+def _live_rooms_map(
+    effective_action_fn: Callable[[str], dict[str, Any] | None] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     try:
-        items = room.list_rooms(all_sessions=False)
-    except Exception:  # noqa: BLE001
+        items = room.sessions()
+    except (room.RoomError, OSError, subprocess.TimeoutExpired):
         return [], {}
+    out: list[dict[str, Any]] = []
     by_name: dict[str, dict[str, Any]] = {}
-    for r in items:
-        if isinstance(r, dict) and r.get("name"):
-            by_name[str(r["name"])] = r
-    return items, by_name
+    for row in items:
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        name = str(row["name"])
+        try:
+            r_state = room.classify(name)
+        except (room.RoomError, OSError, subprocess.TimeoutExpired):
+            r_state = "unknown"
+        try:
+            client = room.kind_of(name)
+        except (room.RoomError, OSError, subprocess.TimeoutExpired):
+            client = ""
+        pending = None
+        if effective_action_fn is not None:
+            try:
+                pending = effective_action_fn(name)
+            except (room.RoomError, OSError, subprocess.TimeoutExpired):
+                pending = None
+        enriched = dict(
+            row,
+            client=client,
+            state=r_state,
+            pendingAction=pending,
+            dir=row.get("cwd") or "",
+            ref=row.get("ref") or room.room_ref(row.get("id") or ""),
+        )
+        out.append(enriched)
+        by_name[name] = enriched
+    return out, by_name
 
 
 def _asks_by_task() -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
     try:
         raw = ask_store.read_raw_asks()
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError):
         return out
     for item in raw:
         if not isinstance(item, dict):
@@ -38,15 +67,18 @@ def _asks_by_task() -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _jobs_by_task() -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _read_jobs() -> dict[str, Any]:
     try:
         jobs = topics.read_json(topics.folder() / "traffic", {})
-    except Exception:  # noqa: BLE001
-        return out
-    if not isinstance(jobs, dict):
-        return out
-    for key, job in jobs.items():
+    except (OSError, ValueError):
+        return {}
+    return jobs if isinstance(jobs, dict) else {}
+
+
+def _jobs_by_task(jobs: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    src = jobs if jobs is not None else _read_jobs()
+    for key, job in src.items():
         if not isinstance(job, dict):
             continue
         bt = str(job.get("board_task") or key).strip()
@@ -55,20 +87,42 @@ def _jobs_by_task() -> dict[str, dict[str, Any]]:
     return out
 
 
-def build_state_payload(project_id: str | None = None, include_done: bool = True) -> dict[str, Any]:
-    rooms_list, rooms_map = _live_rooms_map()
+def _format_live_rooms(linked_rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for r in linked_rows:
+        name = str(r.get("name") or "").strip()
+        if not name:
+            continue
+        ref = str(r.get("ref") or room.room_ref(r.get("id") or ""))
+        out.append({"name": name, "ref": ref})
+    return out
+
+
+def build_state_payload_with_rooms(
+    rooms_list: list[dict[str, Any]],
+    project_id: str | None = None,
+    include_done: bool = True,
+) -> dict[str, Any]:
     asks_map = _asks_by_task()
-    jobs_map = _jobs_by_task()
+    jobs = _read_jobs()
+    jobs_map = _jobs_by_task(jobs)
     projects = store.list_projects()
+    projects_by_id = {p["id"]: p for p in projects}
+    # Resolve links across all open tasks before any project filter so job-linked tasks stay consistent.
+    all_open = store.list_tasks(include_done=False)
+    room_links = links.resolve_room_links(rooms_list, jobs, all_open, projects_by_id)
+    linked_by_task = links.rooms_by_task(rooms_list, room_links)
+
     tasks = store.list_tasks(
         project_id=project_id or None,
         include_done=include_done,
-        rooms_by_name=rooms_map,
+        linked_rooms_by_task=linked_by_task,
         asks_by_task=asks_map,
         jobs_by_task=jobs_map,
     )
     for t in tasks:
         t["asks"] = asks_map.get(t["id"], [])
+        t["live_rooms"] = _format_live_rooms(linked_by_task.get(t["id"], []))
     tasks.sort(key=state.sort_key)
     return {
         "enabled": True,
@@ -77,10 +131,11 @@ def build_state_payload(project_id: str | None = None, include_done: bool = True
         "rooms": [
             {
                 "name": r.get("name"),
+                "ref": r.get("ref") or room.room_ref(r.get("id") or ""),
                 "label": r.get("label") or "",
                 "client": r.get("client") or "",
                 "state": r.get("state") or "unknown",
-                "dir": r.get("dir") or "",
+                "dir": r.get("dir") or r.get("cwd") or "",
             }
             for r in rooms_list
             if isinstance(r, dict) and r.get("name")
@@ -89,27 +144,53 @@ def build_state_payload(project_id: str | None = None, include_done: bool = True
     }
 
 
-def handle_get(path: str, query: dict[str, str]) -> tuple[int, dict[str, Any]]:
+def build_state_payload(
+    project_id: str | None = None,
+    include_done: bool = True,
+    *,
+    effective_action_fn: Callable[[str], dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    rooms_list, _ = _live_rooms_map(effective_action_fn=effective_action_fn)
+    return build_state_payload_with_rooms(rooms_list, project_id=project_id, include_done=include_done)
+
+
+def handle_get(
+    path: str,
+    query: dict[str, str],
+    *,
+    effective_action_fn: Callable[[str], dict[str, Any] | None] | None = None,
+) -> tuple[int, dict[str, Any]]:
     if not is_enabled():
         return 404, {"error": "taskboard is disabled"}
     try:
         if path == "/api/board/state":
             inc_done = query.get("include_done", "1") != "0"
-            return 200, build_state_payload(query.get("project_id") or None, include_done=inc_done)
+            return 200, build_state_payload(
+                query.get("project_id") or None,
+                include_done=inc_done,
+                effective_action_fn=effective_action_fn,
+            )
         if path == "/api/board/task":
             tid = str(query.get("id") or "").strip()
             if not tid:
                 return 400, {"error": "missing id"}
             task = store.get_task(tid)
-            _, rooms_map = _live_rooms_map()
+            rooms_list, _ = _live_rooms_map(effective_action_fn=effective_action_fn)
             asks_map = _asks_by_task()
-            jobs_map = _jobs_by_task()
-            linked = [rooms_map[task["room_name"]]] if task["room_name"] and task["room_name"] in rooms_map else []
+            jobs = _read_jobs()
+            jobs_map = _jobs_by_task(jobs)
+            projects = store.list_projects()
+            projects_by_id = {p["id"]: p for p in projects}
+            all_open = store.list_tasks(include_done=False)
+            room_links = links.resolve_room_links(rooms_list, jobs, all_open, projects_by_id)
+            linked_by_task = links.rooms_by_task(rooms_list, room_links)
+            linked = linked_by_task.get(tid, [])
             st = state.compute_state(task, linked_rooms=linked, open_asks=asks_map.get(tid, []), job_info=jobs_map.get(tid))
             task["computed_state"] = st["state"]
             task["state_label"] = st["label"]
             task["state_reasons"] = st["reasons"]
             task["asks"] = asks_map.get(tid, [])
+            task["live_rooms"] = _format_live_rooms(linked)
             task["events"] = store.list_events(tid, limit=30)
             return 200, {"task": task}
         return 404, {"error": "not found"}

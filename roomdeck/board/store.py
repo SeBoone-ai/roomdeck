@@ -324,6 +324,7 @@ def list_tasks(
     project_id: str | None = None,
     include_done: bool = True,
     rooms_by_name: dict[str, dict[str, Any]] | None = None,
+    linked_rooms_by_task: dict[str, list[dict[str, Any]]] | None = None,
     asks_by_task: dict[str, list[dict[str, Any]]] | None = None,
     jobs_by_task: dict[str, dict[str, Any]] | None = None,
     path: Path | None = None,
@@ -342,7 +343,10 @@ def list_tasks(
         j_map = jobs_by_task or {}
         for row in rows:
             t = _row_to_task(row)
-            linked = [r_map[t["room_name"]]] if t["room_name"] and t["room_name"] in r_map else []
+            if linked_rooms_by_task is not None:
+                linked = list(linked_rooms_by_task.get(t["id"], []))
+            else:
+                linked = [r_map[t["room_name"]]] if t["room_name"] and t["room_name"] in r_map else []
             st = compute_state(t, linked_rooms=linked, open_asks=a_map.get(t["id"], []), job_info=j_map.get(t["id"]))
             t["computed_state"] = st["state"]
             t["state_label"] = st["label"]

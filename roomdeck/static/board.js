@@ -224,7 +224,8 @@
       try {
         sessionStorage.setItem('roomdeck-draft:' + opened.room, reqText);
       } catch {}
-      location.assign(`./?from=board&room=${encodeURIComponent(opened.room)}`);
+      const refQuery = opened.ref ? `&ref=${encodeURIComponent(opened.ref)}` : '';
+      location.assign(`./?from=board&room=${encodeURIComponent(opened.room)}${refQuery}`);
     } catch (err) {
       showError(err.message);
     }
@@ -273,10 +274,16 @@
     };
     actions.appendChild(copyBtn);
 
-    if (task.room_name) {
-      const openRoom = el('a', 'tb-btn', `Open ${task.room_name}`);
-      openRoom.href = `./?from=board&room=${encodeURIComponent(task.room_name)}`;
+    const liveRooms = Array.isArray(task.live_rooms) ? task.live_rooms : [];
+    for (const lr of liveRooms) {
+      if (!lr || !lr.name) continue;
+      const openRoom = el('a', 'tb-btn', `Open ${lr.name}`);
+      const refQuery = lr.ref ? `&ref=${encodeURIComponent(lr.ref)}` : '';
+      openRoom.href = `./?from=board&room=${encodeURIComponent(lr.name)}${refQuery}`;
       actions.appendChild(openRoom);
+    }
+    if (!liveRooms.length && task.room_name) {
+      actions.appendChild(el('span', 'tb-summary-chip', `Room: ${task.room_name} (not running)`));
     }
     body.appendChild(actions);
 
