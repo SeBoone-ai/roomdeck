@@ -81,9 +81,22 @@ FILES = (
     "roomdeck/static/tasks.css",
     "skills/roomdeck-talk/SKILL.md",
     "skills/roomdeck-conductor/SKILL.md",
+    "skills/roomdeck-project/SKILL.md",
     "skills/roomdeck-worker/SKILL.md",
 )
-SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-worker")
+SKILLS = ("roomdeck-talk", "roomdeck-conductor", "roomdeck-project", "roomdeck-worker")
+FULL_STACK_DEFAULTS = {
+    "stack": {"mode": "full"},
+    "taskboard": {"enabled": True},
+    "foundry": {"enabled": True},
+    "project_rooms": {"enabled": True, "idle_minutes": 30, "max_awake": 3},
+    "conductor": {
+        "auto_step": True,
+        "notice_window_seconds": 180,
+        "orphan_idle_seconds": 1800,
+        "idle_handover_close": {"enabled": True, "idle_minutes": 30, "answer_minutes": 15},
+    },
+}
 PRIOR_SKILL_HASHES = {
     "roomdeck-talk": {
         "1a6d7ac8b0f7542e37fdda36c8b85a503119f789adec1c4797b27d427856dacd",
@@ -198,8 +211,161 @@ def stop_web():
         raise ValueError(result.stderr.strip())
 
 
+def _config_raw_path():
+    return Path(os.environ.get("ROOMDECK_CONFIG") or Path.home() / ".config/roomdeck/config.json")
+
+
+def _atomic_write_config(target, text, mode=0o600):
+    resolved = Path(os.path.realpath(str(target)))
+    resolved.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(dir=resolved.parent, prefix=".config-")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, resolved)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_config_obj(path):
+    raw = path.read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return data, raw
+
+
+def _backup_config(path):
+    resolved = Path(os.path.realpath(str(path)))
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backup = resolved.with_name(f"{resolved.name}.bak-{stamp}")
+    mode = resolved.stat().st_mode & 0o777
+    shutil.copyfile(resolved, backup)
+    os.chmod(backup, mode)
+    return backup
+
+
+def _merge_missing(target, defaults, prefix="", kept_false=None):
+    for key, val in defaults.items():
+        full_key = f"{prefix}.{key}" if prefix else key
+        if key not in target:
+            target[key] = json.loads(json.dumps(val))
+        elif isinstance(val, dict) and isinstance(target[key], dict):
+            _merge_missing(target[key], val, full_key, kept_false)
+        elif val is True and target[key] is False and kept_false is not None:
+            kept_false.append(full_key)
+
+
+def is_fresh_install(cfg_path):
+    if cfg_path.exists() or cfg_path.is_symlink():
+        return False
+    if CURRENT.exists() or CURRENT.is_symlink():
+        return False
+    if STATE.is_dir() and any(STATE.iterdir()):
+        return False
+    return True
+
+
+def _write_fresh_config(cfg_path, mode):
+    payload = FULL_STACK_DEFAULTS if mode == "full" else {"stack": {"mode": "simple"}}
+    cfg_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        fd = os.open(str(cfg_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload, indent=2) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    return True
+
+
+def _read_stack_mode(cfg_path):
+    if not cfg_path.exists():
+        return ""
+    try:
+        data, _ = _read_config_obj(cfg_path)
+    except (OSError, ValueError):
+        return ""
+    stack = data.get("stack")
+    if isinstance(stack, dict):
+        mode = str(stack.get("mode") or "").strip().lower()
+        if mode in ("full", "simple"):
+            return mode
+    return ""
+
+
+def _apply_stack_config(cfg_path, *, want_full=False, want_simple=False, conductor=False):
+    if conductor:
+        return _read_stack_mode(cfg_path)
+    if is_fresh_install(cfg_path):
+        mode = "simple" if want_simple else "full"
+        _write_fresh_config(cfg_path, mode)
+        return _read_stack_mode(cfg_path)
+    if want_full:
+        if not cfg_path.exists():
+            _write_fresh_config(cfg_path, "full")
+            return "full"
+        data, _ = _read_config_obj(cfg_path)
+        mode = Path(os.path.realpath(str(cfg_path))).stat().st_mode & 0o777
+        _backup_config(cfg_path)
+        kept_false = []
+        _merge_missing(data, FULL_STACK_DEFAULTS, kept_false=kept_false)
+        if not isinstance(data.get("stack"), dict):
+            data["stack"] = {}
+        data["stack"]["mode"] = "full"
+        _atomic_write_config(cfg_path, json.dumps(data, indent=2) + "\n", mode=mode)
+        for key in kept_false:
+            print(f"Kept {key}=false from your config")
+        if isinstance(data.get("taskboard"), dict) and data["taskboard"].get("enabled") is False:
+            print("Project rooms stay inactive while taskboard.enabled=false.")
+        return "full"
+    if want_simple:
+        if not cfg_path.exists():
+            _write_fresh_config(cfg_path, "simple")
+            return "simple"
+        data, _ = _read_config_obj(cfg_path)
+        mode = Path(os.path.realpath(str(cfg_path))).stat().st_mode & 0o777
+        _backup_config(cfg_path)
+        if not isinstance(data.get("stack"), dict):
+            data["stack"] = {}
+        data["stack"]["mode"] = "simple"
+        _atomic_write_config(cfg_path, json.dumps(data, indent=2) + "\n", mode=mode)
+        return "simple"
+    return _read_stack_mode(cfg_path)
+
+
+def _has_ai_client(folder, values):
+    env_keys = ("ROOMDECK_STATE", "ROOMDECK_TMUX_SOCKET", "ROOMDECK_CONFIG", "PATH")
+    saved = {k: os.environ.get(k) for k in env_keys}
+    inserted = str(folder) not in sys.path
+    if inserted:
+        sys.path.insert(0, str(folder))
+    try:
+        for k in env_keys:
+            os.environ[k] = values[k]
+        from roomdeck import room
+        avail = room.available_clients()
+        return any(c != "shell" for c in avail)
+    finally:
+        if inserted and str(folder) in sys.path:
+            sys.path.remove(str(folder))
+        for k, prev in saved.items():
+            if prev is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = prev
+
+
 def settings(port):
-    config = Path(os.environ.get("ROOMDECK_CONFIG") or Path.home() / ".config/roomdeck/config.json").resolve()
+    config = _config_raw_path().resolve()
     raw = config.read_bytes() if config.exists() else b"{}"
     cfg = json.loads(raw)
     if not isinstance(cfg, dict) or not isinstance(cfg.get("site", {}), dict):
@@ -315,7 +481,7 @@ def ensure_conductor_rooms(folder, values, client=None):
                 os.environ[k] = prev
 
 
-def install(stop, *, conductor=False, client=None):
+def install(stop, *, conductor=False, want_full=False, want_simple=False, client=None):
     old = running()
     if stop:
         if old:
@@ -325,6 +491,8 @@ def install(stop, *, conductor=False, client=None):
     port = int(os.environ.get("ROOMDECK_PORT", "7691"))
     if not 1 <= port <= 65535:
         raise ValueError("ROOMDECK_PORT must be between 1 and 65535")
+    cfg_path = _config_raw_path()
+    stack_mode = _apply_stack_config(cfg_path, want_full=want_full, want_simple=want_simple, conductor=conductor)
     values = settings(port)
     if not old or old[1]["ROOMDECK_PORT"] != str(port):
         ensure_free(port)
@@ -335,9 +503,19 @@ def install(stop, *, conductor=False, client=None):
         raise ValueError(f"User-owned path at {CURRENT}. Move it before installing.")
     folder = stage()
     install_skills()
+    if conductor:
+        opens_pair = True
+    elif stack_mode == "full":
+        if _has_ai_client(folder, values):
+            opens_pair = True
+        else:
+            opens_pair = False
+            print("No AI client found. Opening a shell in main. Install claude, codex, or agy, then rerun sh launch.sh.")
+    else:
+        opens_pair = False
     if (old and folder == old[0] and values["ROOMDECK_LAUNCH_KEY"] == old[1]["ROOMDECK_LAUNCH_KEY"]
             and ready(old[1])):
-        if conductor:
+        if opens_pair:
             ensure_conductor_rooms(folder, old[1], client=client)
             print("Conductor Mode rooms ready: main, conductor")
         print(f"RoomDeck already running: {origin(port)}/")
@@ -347,7 +525,7 @@ def install(stop, *, conductor=False, client=None):
         stop_web()
     link = DATA / (".current-" + uuid.uuid4().hex)
     try:
-        start(folder, values, no_first_room=conductor)
+        start(folder, values, no_first_room=opens_pair)
         if CURRENT.resolve() != folder:
             link.symlink_to(folder)
             link.replace(CURRENT)
@@ -362,7 +540,7 @@ def install(stop, *, conductor=False, client=None):
         raise
     finally:
         link.unlink(missing_ok=True)
-    if conductor:
+    if opens_pair:
         ensure_conductor_rooms(folder, values, client=client)
         print("Conductor Mode rooms ready: main, conductor")
     print(f"RoomDeck ready: {origin(port)}/")
@@ -373,10 +551,16 @@ def main():
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--conductor", action="store_true",
                         help="open main and conductor rooms for Talk/Conductor/Worker mode")
+    parser.add_argument("--full", action="store_true",
+                        help="enable the full stack (Talk, Conductor, TaskBoard, Foundry, project rooms)")
+    parser.add_argument("--simple", action="store_true",
+                        help="run single-room simple mode without opening conductor")
     parser.add_argument("--client", default="",
                         help="AI client for --conductor rooms (default: auto-detect)")
     args = parser.parse_args()
     conductor = args.conductor or os.environ.get("ROOMDECK_CONDUCTOR") == "1"
+    if sum(bool(flag) for flag in (conductor, args.full, args.simple)) > 1:
+        raise ValueError("--full, --simple, and --conductor cannot be combined.")
     if not shutil.which("tmux"):
         raise ValueError("RoomDeck requires tmux 3.2 or newer in this environment.")
     version = subprocess.run(["tmux", "-V"], capture_output=True, text=True, timeout=5)
@@ -387,7 +571,7 @@ def main():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (DATA / "install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        install(args.stop, conductor=conductor, client=args.client or None)
+        install(args.stop, conductor=conductor, want_full=args.full, want_simple=args.simple, client=args.client or None)
 
 
 if __name__ == "__main__":
