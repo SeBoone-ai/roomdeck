@@ -46,6 +46,7 @@ FILES = (
     "roomdeck/idle_handover.py",
     "roomdeck/room.py",
     "roomdeck/server.py",
+    "roomdeck/sysinfo.py",
     "roomdeck/topics.py",
     "roomdeck/chatlog/__init__.py",
     "roomdeck/chatlog/agy.py",

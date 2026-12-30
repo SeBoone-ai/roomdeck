@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hooks, room
+from . import hooks, room, sysinfo
 from .chatlog import agy, claude, codex
 
 IMAGE_MAX = 20 * 1024 * 1024
@@ -82,22 +82,7 @@ def pane_facts(session):
 
 
 def descendants(root_pid):
-    children = {}
-    for entry in os.scandir("/proc"):
-        if not entry.name.isdigit():
-            continue
-        try:
-            with open(f"/proc/{entry.name}/stat", "rb") as fh:
-                fields = fh.read().rsplit(b")", 1)[1].split()
-        except (OSError, IndexError):
-            continue
-        children.setdefault(int(fields[1]), []).append(int(entry.name))
-    out, todo = [], [root_pid]
-    while todo:
-        pid = todo.pop()
-        out.append(pid)
-        todo.extend(children.get(pid, ()))
-    return out
+    return sysinfo.descendants(root_pid)
 
 
 def open_conversations(pids, home):
@@ -106,20 +91,11 @@ def open_conversations(pids, home):
     Reading another room's database under conversations/ proves nothing."""
     presence = str(home / "presence") + "/"
     found = set()
-    for pid in pids:
-        try:
-            fds = os.listdir(f"/proc/{pid}/fd")
-        except OSError:
-            continue
-        for fd in fds:
-            try:
-                target = os.readlink(f"/proc/{pid}/fd/{fd}")
-            except OSError:
-                continue
-            if target.startswith(presence):
-                match = CONV_RE.match(target[len(presence):])
-                if match:
-                    found.add(match.group(0))
+    for target in sysinfo.open_files(pids):
+        if target.startswith(presence):
+            match = CONV_RE.match(target[len(presence):])
+            if match:
+                found.add(match.group(0))
     return found
 
 
@@ -174,20 +150,11 @@ def _bind_claude(pids, cwd):
                     pending.append((sid, expected, meta.stat().st_mtime))
     if not found:
         projects_prefix = str(home / "projects") + "/"
-        for pid in pids:
-            try:
-                fds = os.listdir(f"/proc/{pid}/fd")
-            except OSError:
-                continue
-            for fd in fds:
-                try:
-                    target = os.readlink(f"/proc/{pid}/fd/{fd}")
-                except OSError:
-                    continue
-                if target.startswith(projects_prefix) and target.endswith(".jsonl"):
-                    match = CONV_RE.search(Path(target).stem)
-                    if match and Path(target).is_file():
-                        found.append((match.group(0), Path(target)))
+        for target in sysinfo.open_files(pids):
+            if target.startswith(projects_prefix) and target.endswith(".jsonl"):
+                match = CONV_RE.search(Path(target).stem)
+                if match and Path(target).is_file():
+                    found.append((match.group(0), Path(target)))
     if found:
         sid, path = max(found, key=lambda item: item[1].stat().st_mtime)
         return {"cli": "claude", "conv": sid, "path": path}
@@ -204,20 +171,11 @@ def _bind_codex(pids, cwd):
         return None
     prefix = str(sessions_dir) + "/"
     found = []
-    for pid in pids:
-        try:
-            fds = os.listdir(f"/proc/{pid}/fd")
-        except OSError:
-            continue
-        for fd in fds:
-            try:
-                target = os.readlink(f"/proc/{pid}/fd/{fd}")
-            except OSError:
-                continue
-            if target.startswith(prefix) and target.endswith(".jsonl") and Path(target).is_file():
-                match = CONV_RE.search(Path(target).stem)
-                if match:
-                    found.append((match.group(0), Path(target)))
+    for target in sysinfo.open_files(pids):
+        if target.startswith(prefix) and target.endswith(".jsonl") and Path(target).is_file():
+            match = CONV_RE.search(Path(target).stem)
+            if match:
+                found.append((match.group(0), Path(target)))
     if found:
         tid, path = max(found, key=lambda item: item[1].stat().st_mtime)
         return {"cli": "codex", "conv": tid, "path": path}
@@ -318,7 +276,7 @@ def bind_info(session, *, pid=None, cwd=None):
         if (
             c_pid == pid
             and now - c_at < _AGY_BIND_CACHE_TTL
-            and os.path.exists(f"/proc/{pid}")
+            and sysinfo.pid_alive(pid)
             and c_conv not in _subagent_conversations([c_conv], home)
         ):
             try:
@@ -337,7 +295,7 @@ def bind_info(session, *, pid=None, cwd=None):
         if existing_convs:
             conv = max(existing_convs, key=lambda c: transcript_path(c).stat().st_mtime)
             tpath = transcript_path(conv)
-            if os.path.exists(f"/proc/{pid}"):
+            if sysinfo.pid_alive(pid):
                 try:
                     _AGY_BIND_CACHE[session] = (pid, conv, tpath, tpath.stat().st_mtime, now)
                 except OSError:
