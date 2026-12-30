@@ -6,19 +6,16 @@ RoomDeck works out of the box as a single-room deck (`main`). When you want to k
 - **`conductor`**: Pure coordinator. Accepts `PASS` tickets, prepares isolated `git worktree` checkouts and briefs, opens `room-N` workers, tracks `ACK` / `RPT` / `RELEASE`, and keeps `status.md` up to date.
 - **`room-1`, `room-2`, ... (Workers)**: Single-task owners. Execute and verify in isolation, escalate blocking user decisions to **Remind** via `roomdeck-ask`, and finish with `roomdeck-topics report ... RPT ... --proposal-json`.
 
-## 1. Opt-in Bootstrap
+## 1. Stack Modes & Bootstrap
 
-Default `sh launch.sh` keeps single-room startup unchanged. To start RoomDeck with both `main` and `conductor` rooms open:
+A fresh `sh launch.sh` writes an explicit `~/.config/roomdeck/config.json` with `stack.mode: "full"` (opens `main` and `conductor`, enables TaskBoard, Foundry, project rooms, and conductor maintenance). Existing v0.5.0 installs keep their previous behaviour until you run `sh launch.sh --full`.
 
-- **macOS, Linux, or inside WSL2**:
-  ```sh
-  sh launch.sh --conductor
-  ```
-  Pass `--client claude`, `--client codex`, or `--client agy` to choose a specific installed CLI (otherwise the launcher picks the first available AI client, falling back to `shell`).
-- **Windows PowerShell (with default WSL2 distro)**:
-  ```powershell
-  .\launch.ps1 -Conductor
-  ```
+- **Fresh full stack (default on Linux/WSL2; macOS unverified)**: `sh launch.sh` (Windows: `.\launch.ps1`)
+- **Single-room simple mode**: `sh launch.sh --simple` (Windows: `.\launch.ps1 -Simple`)
+- **Upgrade existing config (keeps explicit `false` values, saves a backup)**: `sh launch.sh --full` (Windows: `.\launch.ps1 -Full`)
+- **Legacy opt-in pair without changing config**: `sh launch.sh --conductor` (Windows: `.\launch.ps1 -Conductor`)
+
+`--full`, `--simple`, and `--conductor` cannot be combined. Roll back to v0.5.0 safely after running `roomdeck-project rest --all` (which closes `pj-...` rooms and moves open worker questions to Remind).
 
 You can also open `conductor` manually at any time:
 ```sh
@@ -35,9 +32,9 @@ You can also open `conductor` manually at any time:
 Set `ROOMDECK_SKIP_SKILLS=1` before running `launch.sh` if you prefer to manage skill files yourself.
 
 ### Per-harness notes
-- **Claude Code**: Reads `~/.claude/skills/` and `CLAUDE.md` automatically.
-- **Codex CLI (GPT)**: Reads `~/.agents/skills/` and `AGENTS.md` automatically.
-- **Antigravity CLI**: Reads `~/.agents/skills/` and `AGENTS.md` automatically.
+- **Claude Code**: Reads `~/.claude/skills/` and `CLAUDE.md` automatically. In full mode, RoomDeck returns a short role card from the existing `SessionStart` hook without editing user files.
+- **Codex CLI (GPT)**: Reads `~/.agents/skills/` and `AGENTS.md` automatically. In full mode, RoomDeck returns the same role card via `SessionStart`.
+- **Antigravity CLI (`agy`)**: Reads `.agents/` only from the working directory up to the repository root, and `~/.gemini/config/` globally (it does **not** rely on `~/.agents/skills/`). In full mode, RoomDeck passes `--prompt-interactive "Read <card>, then wait."` when opening a room, which uses one short turn of your quota.
 
 ### Any-cwd CLI wrappers
 
@@ -59,9 +56,9 @@ Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomd
 | `roomdeck-board ...` | Manage the optional bundled TaskBoard (requires `"taskboard": {"enabled": true}`; see [docs/taskboard.md](taskboard.md)) |
 | `roomdeck-conductor-step [--once] [--force] [--dry-run] [--status] [--json]` | Run one opt-in conductor maintenance pass (notice flush, PASS drain, done settle, orphan & idle handover close) |
 
-## 3. Copy-Paste `CLAUDE.md` / `AGENTS.md` Snippet
+## 3. Optional `CLAUDE.md` / `AGENTS.md` Snippet
 
-Add this snippet to your global `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md` (or a project's `AGENTS.md`) so every room follows the split workflow automatically:
+In full mode, RoomDeck already delivers role cards automatically without modifying your personal files. If you want the same rules in simple mode or outside RoomDeck, you can optionally add this snippet to your global `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`:
 
 ```markdown
 ## RoomDeck Conductor Mode
