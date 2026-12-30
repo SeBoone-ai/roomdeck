@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import ask_store, chat, conductor_step, foundry, hooks, room, sysinfo, topics
+from . import ask_store, chat, conductor_step, foundry, hooks, project_rooms, room, sysinfo, topics
 from .board import api as board_api, is_enabled as board_enabled, reader as board_reader
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
@@ -1179,6 +1179,8 @@ class Handler(BaseHTTPRequestHandler):
                         "taskClients": room.task_clients(),
                         "taskboardEnabled": board_enabled(),
                         "foundryEnabled": foundry.is_enabled(),
+                        "projectRoomsEnabled": project_rooms.is_enabled(),
+                        "projectRooms": project_rooms.list_rooms() if project_rooms.is_enabled() else [],
                         "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                         "home": str(Path.home()),
                         "commands": load_commands(),
@@ -1200,6 +1202,8 @@ class Handler(BaseHTTPRequestHandler):
                     "taskClients": room.task_clients(),
                     "taskboardEnabled": board_enabled(),
                     "foundryEnabled": foundry.is_enabled(),
+                    "projectRoomsEnabled": project_rooms.is_enabled(),
+                    "projectRooms": project_rooms.list_rooms() if project_rooms.is_enabled() else [],
                     "guided": bool(os.environ.get("ROOMDECK_LAUNCH_KEY")),
                     "home": str(Path.home()),
                     "commands": load_commands(),
@@ -1286,6 +1290,16 @@ class Handler(BaseHTTPRequestHandler):
                 except (room.RoomError, OSError, subprocess.TimeoutExpired):
                     ref = ""
                 return self._send(200, {"room": name, "ref": ref})
+            if path == "/api/project-rooms/wake":
+                if not project_rooms.is_enabled():
+                    return self._send(404, {"error": "not found"})
+                allowed_keys = {"project"}
+                if not isinstance(body, dict) or set(body.keys()) != allowed_keys:
+                    raise ValueError("wake expects only project")
+                pid = body.get("project")
+                if not isinstance(pid, str) or not room.PROJECT_ID_RE.fullmatch(pid):
+                    raise ValueError("invalid project id")
+                return self._send(200, project_rooms.wake(pid, reason="user", by_user=True))
             if path == "/api/asks/decide":
                 return self._send(200, decide_ask(body))
             if path == "/api/asks/dismiss-all":

@@ -74,7 +74,7 @@ For example, on Ubuntu with only tmux missing and root permission required, the 
 1. **Loopback bind by default**: `server.py` defaults to `HOST = "127.0.0.1"`. Never default to `0.0.0.0` or disable `Host` / `Origin` checks.
 2. **No unauthenticated public exposure**: RoomDeck executes interactive shells and `tmux` commands. Remote access must go through an authenticated tunnel or reverse proxy (e.g. Tailscale Serve) with explicit `site.hosts` and `site.origins`.
 3. **Strict input validation**:
-- **Room name validation**: Room names must match `ROOM_RE` (`main|conductor|watch|room-[1-9][0-9]?`) or `SESSION_RE` (`^[A-Za-z0-9_.-]{1,64}$`) before reaching `tmux`.
+- **Room name validation**: Room names must match `ROOM_RE` (`main|conductor|watch|room-[1-9][0-9]?|pj-[0-9a-f]{12}`) or `SESSION_RE` (`^[A-Za-z0-9_.-]{1,64}$`) before reaching `tmux`.
    - Keys sent to `/api/keys` must be in the `KEYS` allowlist.
    - `/api/dirs` must resolve within `Path.home()`.
    - `/api/drop` must strip directory components (`Path(name).name`), validate image headers when `image=1`, and write with `0o600` inside `0o700` per-drop directories.

@@ -24,7 +24,26 @@ CONDUCTOR = "conductor"
 WATCH = "watch"
 FIXED = (MAIN, CONDUCTOR, WATCH)
 WORK = tuple(f"room-{n}" for n in range(1, 100))
-ROOM_RE = re.compile(r"^(main|conductor|watch|room-[1-9][0-9]?)$")
+PROJECT_ID_RE = re.compile(r"^proj_([0-9a-f]{12})$")
+PROJECT_ROOM_RE = re.compile(r"^pj-[0-9a-f]{12}$")
+ROOM_RE = re.compile(r"^(main|conductor|watch|room-[1-9][0-9]?|pj-[0-9a-f]{12})$")
+
+
+def is_project_room(name):
+    return bool(PROJECT_ROOM_RE.fullmatch(name or ""))
+
+
+def project_room_name(project_id):
+    match = PROJECT_ID_RE.fullmatch(project_id or "")
+    if not match:
+        raise RoomError(f"invalid project id: {project_id!r}", EXIT_INVALID)
+    return f"pj-{match.group(1)}"
+
+
+def project_id_from_room(name):
+    if not is_project_room(name):
+        return ""
+    return f"proj_{name.removeprefix('pj-')}"
 SESSION_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 NAME_MAX = 60
 SUMMARY_MAX = 40
@@ -281,11 +300,19 @@ def permission_mode_args(client, permission_mode):
     return list(table[permission_mode])
 
 
-def open_room(client, directory=None, name="", role=None, *, permission_mode=None):
+def open_room(client, directory=None, name="", role=None, *, permission_mode=None, project_id=None):
     table = clients()
     if client not in table:
         raise RoomError(f"unknown client: {client!r}", EXIT_INVALID)
-    return _open_room(client, table[client], directory, name, role, permission_mode=permission_mode)
+    return _open_room(
+        client,
+        table[client],
+        directory,
+        name,
+        role,
+        permission_mode=permission_mode,
+        project_id=project_id,
+    )
 
 
 DRAFT_CLIENTS = ("codex", "claude")
@@ -318,10 +345,13 @@ def open_first_shell():
     return _open_room("shell", [], None, "", "main")
 
 
-def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None, permission_mode=None):
+def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=None, identity=None, permission_mode=None, project_id=None):
     directory = check_dir(directory or str(Path.home()))
     label = clean_label(name)
-    candidates = {"main": (MAIN,), "conductor": (CONDUCTOR,), "watch": (WATCH,)}.get(role, WORK)
+    if role == "project":
+        candidates = (project_room_name(project_id),)
+    else:
+        candidates = {"main": (MAIN,), "conductor": (CONDUCTOR,), "watch": (WATCH,)}.get(role, WORK)
     identity = identity or uuid.uuid4().hex
     parent = caller_session()
     base = base_client(client)
@@ -351,6 +381,8 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
         ]
         if effective_role:
             env_args.extend(["-e", f"ROOMDECK_ROLE={effective_role}"])
+        if role == "project" and project_id:
+            env_args.extend(["-e", f"ROOMDECK_PROJECT={project_id}"])
         result = tmux(
             "new-session",
             "-d",
@@ -380,7 +412,10 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
             return room
         if "duplicate session" not in result.stderr:
             raise RoomError(result.stderr.strip() or "tmux new-session failed", EXIT_TMUX)
-    raise RoomError(f"{candidates[0]} is already open" if role in FIXED else "No free room. Close a task from the task list.", EXIT_UNAVAILABLE)
+    raise RoomError(
+        f"{candidates[0]} is already open" if (role in FIXED or role == "project") else "No free room. Close a task from the task list.",
+        EXIT_UNAVAILABLE,
+    )
 
 
 def pane_facts(session):

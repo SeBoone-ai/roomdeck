@@ -285,6 +285,14 @@ def flush_outbox(deliver_fn=None, *, only_id=None, only_target=None):
                 remaining.append(it)
                 continue
             expected_ref = str(it.get("session_ref") or "").strip()
+            if room.is_project_room(target):
+                from . import project_rooms
+                pid = room.project_id_from_room(target)
+                project_rooms.enqueue_inbox(pid, f"outbox-{eid}", "message", {"line": line})
+                project_rooms.wake(pid, reason="outbox")
+                sent_ids.append(eid)
+                changed = True
+                continue
             if expected_ref and _room_exists(target) and room.session_ref(target) != expected_ref:
                 fallback = room.CONDUCTOR if _room_exists(room.CONDUCTOR) else room.MAIN
                 target = fallback if fallback != target else room.MAIN

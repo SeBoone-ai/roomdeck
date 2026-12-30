@@ -3,8 +3,14 @@
 const KEYMAP = { Escape: 'Escape', Backspace: 'BSpace', Delete: 'DC', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left',
   ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown' };
 const CLIENT_LABELS = { claude: 'Claude', codex: 'GPT', agy: 'Antigravity', grok: 'Grok', shell: 'Shell' };
+let _projectRoomNames = {};
+function isProjectRoomName(name) {
+  return /^pj-[0-9a-f]{12}$/.test(name || '');
+}
 function roomDisplayName(name) {
-  return name === 'main' ? 'Talk' : name;
+  if (name === 'main') return 'Talk';
+  if (isProjectRoomName(name)) return _projectRoomNames[name] || 'Project';
+  return name;
 }
 
 function roomDetail(name, label) {
@@ -1780,6 +1786,12 @@ const deck = {
       }
       this.conductor = data.conductor === true;
       this.chatView = data.chatView === true;
+      this.projectRoomsEnabled = data.projectRoomsEnabled === true;
+      this.projectRooms = Array.isArray(data.projectRooms) ? data.projectRooms : [];
+      _projectRoomNames = {};
+      for (const pj of this.projectRooms) {
+        if (pj && pj.room && pj.name) _projectRoomNames[pj.room] = pj.name;
+      }
       const boardLink = document.getElementById('side-board-link');
       if (boardLink) boardLink.hidden = data.taskboardEnabled !== true;
       const foundryLink = document.getElementById('side-foundry-link');
@@ -2247,7 +2259,7 @@ const deck = {
       }
     }
     for (const r of this.rooms || []) {
-      if (!r.room || r.name === 'watch' || r.name === 'main' || r.name === 'conductor') continue;
+      if (!r.room || r.name === 'watch' || r.name === 'main' || r.name === 'conductor' || isProjectRoomName(r.name)) continue;
       const cwdName = r.cwd ? r.cwd.split('/').filter(Boolean).pop() : '';
       const entry = ensure(r.project || cwdName || 'Local work');
       if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
@@ -2760,7 +2772,7 @@ const deck = {
     view.appendChild(localHdr);
 
     const residents = this.conductor ? ['main', 'conductor'] : ['main', 'watch'];
-    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch');
+    const workRooms = this.rooms.filter(r => r.room && !residents.includes(r.name) && r.name !== 'watch' && !isProjectRoomName(r.name));
     const waitingSet = new Set(this.waitingRooms().map(r => r.name));
     const orderedWork = orderRooms(
       workRooms,
@@ -2811,6 +2823,43 @@ const deck = {
       }
       view.appendChild(row);
       if (role === parentRole) {
+        if (this.conductor && this.projectRoomsEnabled && Array.isArray(this.projectRooms) && this.projectRooms.length > 0) {
+          const pjHdr = el('div', 'grp');
+          pjHdr.textContent = 'Projects';
+          view.appendChild(pjHdr);
+          for (const pj of this.projectRooms) {
+            const st = pj.state || 'resting';
+            const dot = st === 'awake' ? 'd g' : st === 'starting' ? 'd y' : 'd';
+            const subtitle = st === 'awake' ? 'Awake' : st === 'starting' ? 'Starting' : 'Resting';
+            const pjRow = makeRoomRow(
+              pj.room,
+              subtitle,
+              dot,
+              pj.name || 'Project',
+              shown.has(pj.room),
+              async () => {
+                if (st === 'resting') {
+                  const ok = await this.confirmAction({
+                    title: `Wake ${pj.name || 'project'}?`,
+                    body: 'This opens the project room and loads its handoff note.',
+                    confirmLabel: 'Wake',
+                  });
+                  if (!ok) return;
+                  try {
+                    await post('api/project-rooms/wake', { project: pj.project });
+                    this.refresh();
+                  } catch (err) {
+                    this.showAskToast((err && err.message) || 'Could not wake project room', true);
+                  }
+                  return;
+                }
+                this.openRoom(pj.room, this.menuTargetPane());
+              },
+              { isChild: true, isStopped: st === 'resting' },
+            );
+            view.appendChild(pjRow);
+          }
+        }
         const isAttentionRoom = ({ entry, grp }) => {
           const r = entry.item;
           return (
@@ -2857,6 +2906,8 @@ const deck = {
     const paneSig = this.panes.map(p => `${p.room || ''}|${p.isMenuPane ? 1 : 0}|${p.chat?.cli || ''}|${p.chat?.pendingAction?.id || ''}`).join(';');
     const renderSig = JSON.stringify([
       this.rooms,
+      this.projectRooms || [],
+      this.projectRoomsEnabled === true,
       this.asks,
       this.seenNotices || [],
       this._casesHash || '',
