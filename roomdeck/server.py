@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import ask_store, chat, conductor_step, hooks, room, topics
+from . import ask_store, chat, conductor_step, hooks, room, sysinfo, topics
 from .board import api as board_api, is_enabled as board_enabled
 
 HOST = os.environ.get("ROOMDECK_HOST", "127.0.0.1")
@@ -796,22 +796,12 @@ def talk_ask(body):
     return {"ok": True, "room": room.MAIN, "delivered": delivered}
 
 
-cpu_sample = {"stat": None}
-
-
 def cpu_percent():
-    fields = [int(v) for v in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
-    idle, total = fields[3] + fields[4], sum(fields)
-    last, cpu_sample["stat"] = cpu_sample["stat"], (idle, total)
-    if not last or total == last[1]:
-        return None
-    return round(100 * (1 - (idle - last[0]) / (total - last[1])))
+    return sysinfo.cpu_percent()
 
 
 def memory_percent():
-    info = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
-    total, available = int(info["MemTotal"].split()[0]), int(info["MemAvailable"].split()[0])
-    return round(100 * (1 - available / total))
+    return sysinfo.memory_percent()
 
 
 def disk_free_gb():
@@ -1253,10 +1243,10 @@ class Handler(BaseHTTPRequestHandler):
             real = chat.resolve_open_file_url(raw)
         except chat.ImageRefused as exc:
             return self._send(exc.status, {"error": str(exc)})
-        opener = shutil.which("wslview") or shutil.which("xdg-open")
-        if not opener:
+        cmd = sysinfo.open_file_command(real)
+        if not cmd:
             return self._send(500, {"error": "no file opener available"})
-        subprocess.Popen([opener, str(real)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return self._send(200, {"ok": True, "path": str(real)})
 
     def _chat_file(self, query):
