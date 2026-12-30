@@ -431,14 +431,48 @@ def session_ref(room):
 
 _TUI_APPROVAL_CACHE = {}
 _TUI_APPROVAL_TTL = 1.5
+_TUI_UPDATE_PROMPT_CACHE = {}
 _TUI_HOOK_PROMPT_RE = re.compile(r"Hook\s+PreToolUse:(?P<tool>[A-Za-z0-9_.-]+)?\s+requires confirmation")
 _TUI_PROCEED_RE = re.compile(r"(?:Do you want to proceed\?|Would you like to (?P<codex_kind>run|make) the following\b)")
 _TUI_OPTION1_RE = re.compile(r"^\s*(?:[│|]\s*)?(?:❯|>)?\s*1\.\s*Yes\b")
 _TUI_OPTION2_RE = re.compile(r"^\s*(?:[│|]\s*)?2\.\s+")
+_CODEX_UPDATE_OPT1_RE = re.compile(r"^\s*(?:[│|]\s*)?(?:[❯>›]\s*)?1\.\s*Update now\b", re.I)
+_CODEX_UPDATE_OPT2_RE = re.compile(r"^\s*(?:[│|]\s*)?(?:[❯>›]\s*)?2\.\s*Skip\b", re.I)
+
+
+def _is_codex_update_prompt(text):
+    if not text:
+        return False
+    lines = [ln.strip(" │|\t\r") for ln in text.splitlines()]
+    non_empty = [ln for ln in lines if ln and not set(ln) <= set("╭╮╰╯─━ ")]
+    tail = non_empty[-20:]
+    opt1_idx = None
+    for idx, ln in enumerate(tail):
+        if _CODEX_UPDATE_OPT1_RE.match(ln):
+            opt1_idx = idx
+        elif opt1_idx is not None and idx <= opt1_idx + 2 and _CODEX_UPDATE_OPT2_RE.match(ln):
+            return True
+    return False
+
+
+def detect_codex_update_prompt(session, *, fresh=False):
+    """Detect Codex startup update prompt ('1. Update now' / '2. Skip') with short TTL cache."""
+    now = time.monotonic()
+    if not fresh:
+        cached = _TUI_UPDATE_PROMPT_CACHE.get(session)
+        if cached and (now - cached[0]) < _TUI_APPROVAL_TTL:
+            return cached[1]
+    result = tmux("capture-pane", "-p", "-J", "-t", f"={session}:", "-S", "-35")
+    found = _is_codex_update_prompt(result.stdout) if result.returncode == 0 and result.stdout else False
+    if len(_TUI_UPDATE_PROMPT_CACHE) > 64:
+        _TUI_UPDATE_PROMPT_CACHE.clear()
+    _TUI_UPDATE_PROMPT_CACHE[session] = (now, found)
+    return found
 
 
 def invalidate_tui_approval_cache(session):
     _TUI_APPROVAL_CACHE.pop(session, None)
+    _TUI_UPDATE_PROMPT_CACHE.pop(session, None)
 
 
 def _parse_tui_approval(text, *, cli="claude"):
@@ -549,6 +583,9 @@ def classify_from(session, *, facts=None, kind=None, status=None, pane_count=1, 
     if kind == "shell" and facts["command"] in SHELLS:
         return "input"
     if (base_client(kind) in _TUI_CLI_NAMES and facts["started"]) or base_client(facts["command"]) in _TUI_CLI_NAMES:
+        cli_name = base_client(kind) if base_client(kind) in _TUI_CLI_NAMES else base_client(facts["command"])
+        if cli_name == "codex" and detect_codex_update_prompt(session):
+            return "approval"
         return "input"
     return "unknown"
 

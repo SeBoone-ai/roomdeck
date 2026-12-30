@@ -12,6 +12,7 @@ USER_SHELL_CMD_RE = re.compile(
 )
 EXIT_CODE_RE = re.compile(r"^Exit code:\s*(-?\d+)\s*$", re.M)
 OUTPUT_SECTION_RE = re.compile(r"(?:^|\n)Output:\n?(.*)\Z", re.S)
+AGENTS_MD_INSTRUCTIONS_RE = re.compile(r"\A#\s*AGENTS\.md instructions\b", re.I)
 SUMMARY_KEYS = ("command", "cmd", "path", "file_path", "query", "url", "prompt")
 
 
@@ -131,6 +132,8 @@ class Parser:
         if not cleaned:
             return []
         if role == "user":
+            if AGENTS_MD_INSTRUCTIONS_RE.match(cleaned) and "<INSTRUCTIONS>" in cleaned:
+                return []
             shell_match = USER_SHELL_CMD_RE.match(cleaned)
             if shell_match:
                 cmd = shell_match.group(1).strip()

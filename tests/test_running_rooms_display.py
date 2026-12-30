@@ -139,11 +139,11 @@ const deck = vm.runInContext('deck', ctx);
 
 deck.conductor = true;
 deck.rooms = [
-  {{ name: 'main', room: true, label: 'Talk', state: 'working', client: 'claude', session_ref: 's0' }},
-  {{ name: 'conductor', room: true, label: 'Conductor', state: 'working', client: 'claude', session_ref: 's1' }},
-  {{ name: 'room-1', room: true, label: 'Active build', state: 'working', client: 'claude', session_ref: 's2' }},
-  {{ name: 'room-2', room: true, label: 'Blocked build', state: 'working', client: 'claude', session_ref: 's3', pendingAction: {{ id: 'a1', kind: 'permission_approval' }} }},
-  {{ name: 'room-3', room: true, label: 'Idle task', state: 'standby', client: 'claude', session_ref: 's4' }},
+  {{ name: 'main', room: true, label: 'Talk', state: 'working', client: 'claude', id: 's0' }},
+  {{ name: 'conductor', room: true, label: 'Conductor', state: 'working', client: 'claude', id: 's1' }},
+  {{ name: 'room-1', room: true, label: 'Active build', state: 'working', client: 'claude', id: 's2' }},
+  {{ name: 'room-2', room: true, label: 'Blocked build', state: 'working', client: 'claude', id: 's3', pendingAction: {{ id: 'a1', kind: 'permission_approval' }} }},
+  {{ name: 'room-3', room: true, label: 'Idle task', state: 'standby', client: 'claude', id: 's4' }},
 ];
 deck.asks = [];
 deck.panes = [];

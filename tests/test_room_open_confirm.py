@@ -146,7 +146,7 @@ let openedRoles = [];
 deck.openFixed = async role => {{ openedRoles.push(role); }};
 deck.conductor = true;
 deck.rooms = [
-  {{ name: 'main', room: true, label: 'Talk', state: 'input', client: 'claude', session_ref: 's0' }},
+  {{ name: 'main', room: true, label: 'Talk', state: 'input', client: 'claude', id: 's0' }},
 ];
 deck.asks = [];
 deck.panes = [];

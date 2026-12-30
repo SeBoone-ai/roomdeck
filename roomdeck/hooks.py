@@ -207,6 +207,9 @@ def effective_approval(session, log_mtime=None, open_turn=None):
     data = read_hook(session)
     if not data or data.get("status") != "approval":
         return None
+    from .chatlog import QUESTION_TOOLS
+    if data.get("tool") in QUESTION_TOOLS:
+        return None
     hook_ts = float(data.get("ts") or 0)
     # PreToolUse ask hooks fire right before Claude flushes the tool_use entry to the transcript.
     grace = 2.0 if data.get("event") == "PreToolUse" else 0.05
