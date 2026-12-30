@@ -304,19 +304,6 @@ class Pane {
     this.fsGroup.append(this.smaller, this.fsVal, this.bigger);
     this.hideBtn = iconButton(ICONS.close, 'Hide pane (room keeps running)', 'Hide pane', 'hide-btn');
     this.closeBtn = iconButton(ICONS.power, 'Close session', 'Close session', 'icon-btn close-btn danger');
-    const topicSpecs = {
-      new: [ICONS.plus, 'New topic (new)', 'New topic'],
-      pass: [ICONS.skipNext, 'Pass to conductor (pass)', 'Pass to conductor'],
-      pend: [ICONS.pause, 'Hold topic (pend)', 'Hold topic'],
-    };
-    this.topicButtons = ['new', 'pass', 'pend'].map(action => {
-      const [paths, title, aria] = topicSpecs[action];
-      const button = iconButton(paths, title, aria, 'icon-btn topic-action');
-      button.dataset.action = action;
-      button.hidden = true;
-      button.onclick = () => this.topicAction(action);
-      return button;
-    });
     this.navToggleBtn = iconButton(ICONS.dpad, 'Arrow keys');
     this.navToggleBtn.classList.add('nav-toggle');
     this.navKeys = el('span', 'nav-keys');
@@ -336,7 +323,7 @@ class Pane {
     this.navKeys.append(this.navBackBtn);
     this.bottomBar = typeof createRoomBottomBar === 'function'
       ? createRoomBottomBar({
-          extraControls: [...this.topicButtons, this.navToggleBtn, this.navKeys],
+          extraControls: [this.navToggleBtn, this.navKeys],
           onCompact: () => this.command('compact'),
           onProgress: () => this.command('progress'),
           onWrapup: () => this.command('wrapup'),
@@ -371,7 +358,7 @@ class Pane {
         if (word === 'yes' || word === 'no') this.choices.append(b);
         else this.choiceNumGroup.append(b);
       }
-      this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
+      this.answers.append(this.choices, el('span', 'grow'), this.answersFooterGroup, this.navToggleBtn, this.navKeys);
     }
     this.tabSpacer = el('span', 'tab-spacer');
     this.tab.append(this.latestBtn, this.menuBtn, this.stateDot, this.select, this.cliBadge, this.stateBadge, this.cwd, this.err, this.tabSpacer, this.fsGroup, ...this.arrows, this.hideBtn, this.closeBtn);
@@ -910,48 +897,11 @@ class Pane {
 
   fail(message) { this.err.textContent = message; }
 
-  async topicAction(action) {
-    if (this.topicBusy || this.room !== 'main' || !this.deck.conductor) return;
-    const target = this.captureTarget();
-    const storageKey = 'topic:' + target.sessionRef;
-    let request;
-    try { request = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
-    if (!request || request.action !== action || (this.deck.topicGeneration && request.generation !== this.deck.topicGeneration)) {
-      request = {action, room: 'main', id: target.sessionRef, generation: this.deck.topicGeneration, source: this.deck.topicSource};
-    }
-    sessionStorage.setItem(storageKey, JSON.stringify(request));
-    this.topicBusy = true;
-    try {
-      while (this.isCurrent(target) && this.deck.conductor) {
-        const result = await post('api/topic', request);
-        if (!this.isCurrent(target)) break;
-        const labels = {draft:'Waiting for Talk draft', receipt:action === 'pend' ? 'Waiting for Talk to record hold' : 'Waiting for Conductor receipt', guide:'Conversation updated — refresh card', done:''};
-        this.fail(labels[result.state] || '');
-        if (result.state === 'done') {
-          sessionStorage.removeItem(storageKey);
-          await this.deck.refresh();
-          break;
-        }
-        if (result.state !== 'draft' && result.state !== 'receipt') break;
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-    } catch (err) {
-      if (this.isCurrent(target)) this.fail(err.message);
-      if (err.httpStatus && err.httpStatus < 500) sessionStorage.removeItem(storageKey);
-    } finally {
-      this.topicBusy = false;
-    }
-  }
-
   syncCommands() {
     const target = this.room;
     this.answers.hidden = !target;
     const inChat = Boolean(this.showingChat && this.showingChat());
     if (this.choices) this.choices.hidden = inChat;
-    const split = this.deck?.conductor === true;
-    const showTopics = split && this.room === 'main';
-    for (const button of this.topicButtons || []) button.hidden = !showTopics;
-    this.answers.classList.toggle('with-topics', showTopics);
     this.navToggleBtn.hidden = !target || inChat;
     if (this.closeBtn) this.closeBtn.hidden = !isPersonalWorkRoom(this.room);
     if (!target) this.setNavMode(false);
@@ -1500,9 +1450,6 @@ const deck = {
   buildId: null,
   pendingReload: false,
   lastInputAt: 0,
-  completed: [],
-  donePopover: null,
-  _doneHoverTimer: null,
   clients: [],
   home: '',
   source: null,
@@ -1831,22 +1778,12 @@ const deck = {
         this.reloadPage();
         return;
       }
-      if (data.topicGeneration && this.topicGeneration && data.topicGeneration !== this.topicGeneration) {
-        try {
-          for (let i = sessionStorage.length - 1; i >= 0; i--) {
-            const k = sessionStorage.key(i);
-            if (k && k.startsWith('topic:')) sessionStorage.removeItem(k);
-          }
-        } catch {}
-      }
       this.conductor = data.conductor === true;
       this.chatView = data.chatView === true;
       const boardLink = document.getElementById('side-board-link');
       if (boardLink) boardLink.hidden = data.taskboardEnabled !== true;
       const foundryLink = document.getElementById('side-foundry-link');
       if (foundryLink) foundryLink.hidden = data.foundryEnabled !== true;
-      this.topicGeneration = data.topicGeneration;
-      this.topicSource = data.topicSource;
       this.rooms = data.rooms;
       this.reconcileAnsweredActions(this.rooms);
       if (this._needsInitialPaneRestore) {
@@ -1865,8 +1802,6 @@ const deck = {
       if (this.syncChatAllToggle) this.syncChatAllToggle();
       if (Array.isArray(data.clients)) this.clients = data.clients;
       if (data.home !== undefined) this.home = data.home;
-      if (Array.isArray(data.completed)) this.completed = data.completed;
-      if (data.completedAck && typeof data.completedAck === 'object') this.completedAck = data.completedAck;
       this.checkAttentionSound();
       this.renderRooms();
       const pending = this.pendingResume;
@@ -1985,24 +1920,26 @@ const deck = {
       }
   },
 
-  async openAsk(a) {
+  async openAsk(a, text = '') {
     if (!a || !a.id) return;
     if (!this.inFlightAsks) this.inFlightAsks = new Set();
     if (this.inFlightAsks.has(a.id)) return;
     this.askError = '';
     const rerender = () => { this.renderRemindView(); };
     const preTarget = a.room || a.from || 'main';
-    if (false) {
-      this.askError = `${roomDisplayName(preTarget)} is not open`;
-      rerender();
-      return;
-    }
+    const replyText = typeof text === 'string' ? text.trim() : '';
     this.inFlightAsks.add(a.id);
     rerender();
-    const payload = { id: a.id };
+    const payload = replyText ? { id: a.id, text: replyText } : { id: a.id };
     let res;
     try {
       res = await post('api/asks/open', payload);
+      a.talk_opened_at = a.talk_opened_at || new Date().toISOString();
+      if (replyText) {
+        this.showAskToast(res && res.delivered ? 'Reply sent' : 'Target room is busy; check once idle', !res || !res.delivered);
+      } else {
+        this.showAskToast(res && res.delivered ? 'Opened in room' : 'Target room is busy; check once idle', !res || !res.delivered);
+      }
     } catch (err) {
       this.askError = (err && err.message) || 'Could not open target room';
       return;
@@ -2011,7 +1948,7 @@ const deck = {
       rerender();
     }
     const target = (res && res.room) || preTarget;
-    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.id) || null);
+    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), null);
   },
 
   async talkAsk(a) {
@@ -2714,167 +2651,6 @@ const deck = {
     dlg.showModal();
   },
 
-  unreadCompleted(side) {
-    const items = side === 'conductor' ? (this.completed || []) : [];
-    const ack = (this.completedAck && this.completedAck[side]) || { ts: '', ids: [] };
-    const ackTs = ack.ts || '';
-    const ackIds = new Set(Array.isArray(ack.ids) ? ack.ids : []);
-    return items.filter(item => item && item.ts && (item.ts > ackTs || (item.ts === ackTs && !ackIds.has(item.id))));
-  },
-
-  hasActiveWorkRooms(side) {
-    if (side === 'conductor') return this.rooms.some(r => r.room && isPersonalWorkRoom(r.name));
-    return false;
-  },
-
-  visibleDoneItems(side) {
-    if (this.hasActiveWorkRooms(side)) return [];
-    return this.unreadCompleted(side);
-  },
-
-  formatDoneTime(ts) {
-    const ms = Date.parse(ts);
-    if (Number.isFinite(ms)) return new Date(ms).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
-    return String(ts || '').slice(11, 16);
-  },
-
-  ensureDonePopover() {
-    let pop = document.getElementById('done-popover');
-    if (pop) return pop;
-    pop = el('div', 'done-popover');
-    pop.id = 'done-popover';
-    pop.hidden = true;
-    pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', 'Completed tasks');
-    pop.onclick = e => e.stopPropagation();
-    pop.onmouseenter = () => {
-      if (this._doneHoverTimer) { clearTimeout(this._doneHoverTimer); this._doneHoverTimer = null; }
-    };
-    pop.onmouseleave = () => this.scheduleHideDonePopover();
-    if (!this._doneOutsideBound && typeof document !== 'undefined' && document.addEventListener) {
-      this._doneOutsideBound = true;
-      document.addEventListener('click', e => {
-        if (!this.donePopover) return;
-        const t = e.target;
-        if (t && t.closest && (t.closest('#done-popover') || t.closest('.done-badge'))) return;
-        this.hideDonePopover(true);
-      });
-    }
-    document.body.appendChild(pop);
-    return pop;
-  },
-
-  scheduleHideDonePopover() {
-    if (this._doneHoverTimer) clearTimeout(this._doneHoverTimer);
-    this._doneHoverTimer = setTimeout(() => {
-      this._doneHoverTimer = null;
-      this.hideDonePopover(false);
-    }, 180);
-  },
-
-  hideDonePopover(force = false) {
-    if (!this.donePopover) return;
-    if (!force && this.donePopover.pinned) return;
-    const pop = document.getElementById('done-popover');
-    if (pop) pop.hidden = true;
-    this.donePopover = null;
-  },
-
-  positionDonePopover(pop, anchorEl) {
-    const rect = anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : { left: 16, right: 40, top: 100, bottom: 120 };
-    const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1024;
-    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 768;
-    const popW = pop.offsetWidth || 260;
-    const popH = pop.offsetHeight || 160;
-    let left = rect.right + 8;
-    let top = rect.top;
-    if (left + popW > vw - 8) {
-      left = Math.max(8, Math.min(rect.right - popW, vw - popW - 8));
-      top = rect.bottom + 6;
-      if (top + popH > vh - 8) top = Math.max(8, rect.top - popH - 6);
-    } else if (top + popH > vh - 8) {
-      top = Math.max(8, vh - popH - 8);
-    }
-    pop.style.left = `${Math.round(left)}px`;
-    pop.style.top = `${Math.round(top)}px`;
-  },
-
-  showDonePopover(side, anchorEl, { pinned = false } = {}) {
-    if (this._doneHoverTimer) { clearTimeout(this._doneHoverTimer); this._doneHoverTimer = null; }
-    const items = this.visibleDoneItems(side);
-    if (!items.length) {
-      this.hideDonePopover(true);
-      return;
-    }
-    const pop = this.ensureDonePopover();
-    pop.textContent = '';
-    const head = el('div', 'done-pop-head');
-    head.appendChild(el('span', 'done-pop-title-hdr', `Completed (${items.length})`));
-    const shownItems = items.map(x => ({ ...x }));
-    const ackBtn = iconButton(ICONS.check, 'Mark as read', 'Mark as read', 'icon-btn done-pop-ack');
-    ackBtn.onclick = e => { e.stopPropagation(); return this.ackCompleted(side, shownItems); };
-    head.appendChild(ackBtn);
-    pop.appendChild(head);
-    const list = el('ul', 'done-pop-list');
-    for (const item of items) {
-      const li = el('li', 'done-pop-item');
-      li.appendChild(el('span', 'done-pop-time', this.formatDoneTime(item.ts)));
-      li.appendChild(el('span', 'done-pop-text', item.title));
-      list.appendChild(li);
-    }
-    pop.appendChild(list);
-    pop.hidden = false;
-    this.positionDonePopover(pop, anchorEl);
-    this.donePopover = { side, anchor: anchorEl, pinned: pinned || Boolean(this.donePopover && this.donePopover.side === side && this.donePopover.pinned) };
-  },
-
-  async ackCompleted(side, shownItems = null) {
-    const items = Array.isArray(shownItems) ? shownItems : this.unreadCompleted(side);
-    if (!items.length) {
-      this.hideDonePopover(true);
-      return;
-    }
-    const latestTs = items.reduce((m, x) => (x.ts > m ? x.ts : m), '');
-    const ids = items.filter(x => x.ts === latestTs).map(x => x.id);
-    this.completedAck = { ...this.completedAck, [side]: { ts: latestTs, ids } };
-    this.hideDonePopover(true);
-    this.renderRooms();
-    try {
-      const res = await post('api/completed-ack', { side, ts: latestTs, ids });
-      if (res && res.ack) this.completedAck = res.ack;
-    } catch { /* keep optimistic ack; next poll reconciles */ }
-  },
-
-  makeDoneBadge(side) {
-    const items = this.visibleDoneItems(side);
-    if (!items.length) return null;
-    const label = items.length === 1 ? '✓' : `✓ ${items.length}`;
-    const badge = el('button', 'done-badge', label);
-    badge.type = 'button';
-    badge.dataset.doneSide = side;
-    badge.title = `${items.length} completed task(s)`;
-    badge.setAttribute('aria-label', `${items.length} completed task(s)`);
-    badge.onclick = e => {
-      e.stopPropagation();
-      e.preventDefault();
-      if (this.donePopover && this.donePopover.side === side && this.donePopover.pinned) {
-        this.hideDonePopover(true);
-      } else {
-        this.showDonePopover(side, badge, { pinned: true });
-      }
-    };
-    badge.onmouseenter = () => {
-      if (!this.donePopover || !this.donePopover.pinned || this.donePopover.side !== side) {
-        this.showDonePopover(side, badge, { pinned: false });
-      }
-    };
-    badge.onmouseleave = () => {
-      if (badge.isConnected === false) return;
-      this.scheduleHideDonePopover();
-    };
-    return badge;
-  },
-
   _foldedParentsKey: 'roomdeck:foldedParents',
 
   isParentFolded(parentName) {
@@ -2977,7 +2753,6 @@ const deck = {
       }
       return ROOM_GROUPS.flatMap(grp => grouped[grp.id].map(entry => ({ entry, grp })));
     };
-    const renderedDoneBadges = {};
     const workingCount = this.workingWorkRooms().length;
     const localHdr = el('div', 'grp machine-hdr local-hdr');
     localHdr.id = 'local-machine-hdr';
@@ -3033,12 +2808,6 @@ const deck = {
       }
       if (isMain) {
         row.appendChild(rowButton(ICONS.plus, 'grp-add', 'Open new work room', () => this.newRoom(null, true)));
-      } else if (role === 'conductor') {
-        const badge = this.makeDoneBadge('conductor');
-        if (badge) {
-          renderedDoneBadges.conductor = badge;
-          row.insertBefore(badge, row.querySelector('.row-hide'));
-        }
       }
       view.appendChild(row);
       if (role === parentRole) {
@@ -3076,16 +2845,6 @@ const deck = {
       }
     }
     view.scrollTop = scrolled;
-    if (this.donePopover) {
-      const nextAnchor = renderedDoneBadges[this.donePopover.side];
-      if (!nextAnchor || this.visibleDoneItems(this.donePopover.side).length === 0) {
-        this.hideDonePopover(true);
-      } else {
-        this.donePopover.anchor = nextAnchor;
-        const pop = document.getElementById('done-popover');
-        if (pop) this.positionDonePopover(pop, nextAnchor);
-      }
-    }
   },
 
 
@@ -3102,8 +2861,6 @@ const deck = {
       this.seenNotices || [],
       this._casesHash || '',
       this._asksHash || '',
-      this.completed,
-      this.completedAck,
       paneSig,
       this.sideTab,
     ]);
@@ -3318,38 +3075,25 @@ const deck = {
     dirSel.value = this.home;
     browser.hidden = true;
     dirSel.onchange = () => { if (!dirSel.value) this.browseDirs(this.home); };
-    form.elements.name.value = caseItem ? (caseItem.name || '').slice(0, 60) : '';
+    form.elements.name.value = '';
     form.onsubmit = async e => {
       if (e.submitter && e.submitter.value === 'cancel') return;
       e.preventDefault();
       const dir = dirSel.value || this.home;
       try {
-        const data = caseItem
-          ? await post('api/case-open', {
+        const data = role
+          ? await post('api/open', { client: clientSel.value, role })
+          : await post('api/open', {
               client: clientSel.value,
               dir,
-              id: caseItem.id || '',
-              name: form.elements.name.value || caseItem.name || '',
-              url: caseItem.url || '',
-              status: caseItem.status || '',
-              milestone: caseItem.milestone || '',
-              memo: caseItem.memo || '',
-              room: caseItem.room || '',
-              add: Boolean(caseItem.add),
-            })
-          : role
-            ? await post('api/open', { client: clientSel.value, role })
-            : await post('api/open', {
-                client: clientSel.value,
-                dir,
-                name: form.elements.name.value,
-                ...(permSel && permSel.value ? { permission_mode: permSel.value } : {}),
-              });
+              name: form.elements.name.value,
+              ...(permSel && permSel.value ? { permission_mode: permSel.value } : {}),
+            });
         store.set(clientKey, clientSel.value);
         if (!role) store.set('recentDirs', [dir, ...recent.filter(d => d !== dir)].slice(0, 5));
         dialog.close();
         await this.refresh();
-        this.openRoom(data.room, (caseItem || splitIfFull) ? this.targetPane() : null, data.id || null);
+        this.openRoom(data.room, splitIfFull ? this.targetPane() : null, data.id || null);
       } catch (err) {
         document.getElementById('new-error').textContent = err.message;
       }
