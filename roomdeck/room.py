@@ -325,11 +325,15 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
     identity = identity or uuid.uuid4().hex
     parent = caller_session()
     base = base_client(client)
+    effective_role = hooks.normalize_role(role) if role is not None else "worker"
+    cfg_path = str(hooks.config_path())
     extra = []
     if base == "claude":
         extra.extend(["--settings", str(hooks.claude_settings_path(role=role))])
     elif base == "codex":
         extra.extend(hooks.codex_hook_args())
+    elif base == "agy" and hooks.is_full_stack_mode() and effective_role:
+        extra.extend(["--prompt-interactive", f"Read {hooks.role_card_path(effective_role)}, then wait."])
     perm_args = permission_mode_args(client, permission_mode)
     full_argv = [*argv, *extra, *perm_args] if argv else []
     launch = ["bash", "-c", WRAPPER, "_", directory, "task" if keep_output else "terminal", client_path(), *full_argv]
@@ -337,6 +341,16 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
     for room in candidates:
         hooks.clear_hook(room)
         hooks.clear_session(room)
+        env_args = [
+            "-e", f"COCKPIT_KIND={client}",
+            "-e", f"ROOMDECK_ROOM={room}",
+            "-e", f"ROOMDECK_HOOK_DIR={hooks.hooks_dir()}",
+            "-e", f"ROOMDECK_CONFIG={cfg_path}",
+            "-e", f"PATH={client_path()}",
+            "-e", f"ROOMDECK_ID={identity}",
+        ]
+        if effective_role:
+            env_args.extend(["-e", f"ROOMDECK_ROLE={effective_role}"])
         result = tmux(
             "new-session",
             "-d",
@@ -348,16 +362,7 @@ def _open_room(client, argv, directory, name, role, *, keep_output=False, draft=
             "220",
             "-y",
             "50",
-            "-e",
-            f"COCKPIT_KIND={client}",
-            "-e",
-            f"ROOMDECK_ROOM={room}",
-            "-e",
-            f"ROOMDECK_HOOK_DIR={hooks.hooks_dir()}",
-            "-e",
-            f"PATH={client_path()}",
-            "-e",
-            f"ROOMDECK_ID={identity}",
+            *env_args,
             *command,
         )
         if result.returncode == 0:

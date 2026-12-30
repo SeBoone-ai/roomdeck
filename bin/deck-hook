@@ -34,6 +34,14 @@ def main():
         except ValueError:
             payload = {}
     hooks.record_event(room_name, cli, event, payload)
+    if event == "SessionStart":
+        try:
+            role = os.environ.get("ROOMDECK_ROLE", "").strip()
+            out = hooks.build_session_start_output(cli, role)
+            if out:
+                print(out, flush=True)
+        except Exception:  # noqa: BLE001
+            pass
     return 0
 
 
