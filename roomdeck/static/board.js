@@ -513,6 +513,36 @@
     }
   };
 
-  refresh();
+  let initialDeepLinkDone = false;
+
+  async function applyInitialDeepLink() {
+    if (initialDeepLinkDone) return;
+    initialDeepLinkDone = true;
+    const sp = new URLSearchParams(location.search);
+    const wantProject = sp.get('project') || '';
+    const wantTask = sp.get('task') || '';
+    if (wantProject && state.projects.some(p => p.id === wantProject)) {
+      state.projectFilter = wantProject;
+      const filterEl = $('tb-project-filter');
+      if (filterEl) filterEl.value = wantProject;
+      await refresh();
+    }
+    if (wantTask && state.tasks.some(t => t.id === wantTask)) {
+      await selectTask(wantTask);
+    } else if (wantTask && !state.showDone) {
+      // Check if task exists via direct lookup without mutating filter unnecessarily
+      try {
+        const res = await apiGet(`api/board/task?id=${encodeURIComponent(wantTask)}`);
+        if (res.task) {
+          state.selectedId = res.task.id;
+          state.selectedTask = res.task;
+          renderTaskList();
+          renderDetail();
+        }
+      } catch {}
+    }
+  }
+
+  refresh().then(() => applyInitialDeepLink());
   setInterval(() => { if (!document.hidden) refresh(); }, 5000);
 })();

@@ -72,6 +72,7 @@ See the [Agent Usage & Quota Guide](docs/agent-usage-guide.md) to wire local usa
 With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`).
 
 - **Bundled TaskBoard (OFF by default)**: Enable by setting `"taskboard": {"enabled": true}` in `~/.config/roomdeck/config.json` and restarting RoomDeck. When enabled, `/board` and `bin/roomdeck-board` provide a local SQLite task board (`WAL` mode, `0700`/`0600` permissions, optimistic locking, strict CSP). While disabled, `/board` and `/api/board/*` return `404` and no database is created. See the [Bundled TaskBoard Guide](docs/taskboard.md).
+- **Optional Foundry overview (OFF by default)**: Enable by setting `"foundry": {"enabled": true}` in `~/.config/roomdeck/config.json` and restarting RoomDeck. When enabled, `/foundry` shows a read-only HTML/SVG map of live rooms (`You -> Conductor -> Projects -> Rooms`) with deep links back to Deck and TaskBoard. While disabled, `/foundry` and `/api/foundry` return `404`. See the [Foundry Guide](docs/foundry.md).
 - **Usage/Quota widget**: Read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
 
 ```json

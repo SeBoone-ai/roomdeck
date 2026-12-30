@@ -29,5 +29,8 @@
   },
   "taskboard": {
     "enabled": false
+  },
+  "foundry": {
+    "enabled": false
   }
 }
