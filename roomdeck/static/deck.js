@@ -283,8 +283,7 @@ class Pane {
     this.latestBtn = iconButton(ICONS.down, 'Jump to latest', 'Jump to latest', 'icon-btn pane-latest-btn');
     this.latestBtn.hidden = true;
     this.latestBtn.onclick = () => {
-      if (this.gk) this.postGk({ type: 'roomdeck-command', command: 'scroll-latest' });
-      else if (this.chat && !this.chat.node.hidden) this.chat.scrollToEnd();
+      if (this.chat && !this.chat.node.hidden) this.chat.scrollToEnd();
       else { this._userScrolledUp = false; this.screen.scrollTop = this.screen.scrollHeight; this.updateLatestBtn(false); }
     };
     this.arrows = [['up', ICONS.splitUp, 'Split up'], ['down', ICONS.splitDown, 'Split down'], ['left', ICONS.splitLeft, 'Split left'], ['right', ICONS.splitRight, 'Split right']].map(([dir, icon, label]) => {
@@ -292,17 +291,6 @@ class Pane {
       b.onclick = () => this.deck.split(this, dir);
       return b;
     });
-    this.gkBrowserBtn = document.createElement('a');
-    this.gkBrowserBtn.className = 'cb icon-btn';
-    this.gkBrowserBtn.target = '_blank';
-    this.gkBrowserBtn.rel = 'noopener';
-    this.gkBrowserBtn.title = 'Browser';
-    this.gkBrowserBtn.setAttribute('aria-label', 'Browser');
-    this.gkBrowserBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS.browser}</svg>`;
-    this.gkBrowserBtn.hidden = true;
-    this.gkMode = null;
-    this.gkCli = '';
-    this.gkScrolledUp = false;
     this.cliBadge = el('span', 'cli-pill');
     this.cliBadge.hidden = true;
     this.stateBadge = el('span', 'state-badge');
@@ -388,7 +376,7 @@ class Pane {
       this.answers.append(this.choices, el('span', 'grow'), ...this.topicButtons, this.answersFooterGroup, this.navToggleBtn, this.navKeys);
     }
     this.tabSpacer = el('span', 'tab-spacer');
-    this.tab.append(this.latestBtn, this.menuBtn, this.stateDot, this.select, this.cliBadge, this.stateBadge, this.cwd, this.err, this.tabSpacer, this.gkBrowserBtn, this.fsGroup, ...this.arrows, this.hideBtn, this.closeBtn);
+    this.tab.append(this.latestBtn, this.menuBtn, this.stateDot, this.select, this.cliBadge, this.stateBadge, this.cwd, this.err, this.tabSpacer, this.fsGroup, ...this.arrows, this.hideBtn, this.closeBtn);
     this.screen = el('div', 'screen');
     this.hist = el('div', 'hist');
     this.live = el('div', 'live');
@@ -438,8 +426,7 @@ class Pane {
     this.choices.onclick = e => {
       const word = e.target.closest('button')?.dataset.word;
       if (!word) return;
-      if (this.gk) this.postGk({ type: 'roomdeck-command', command: 'answer', text: word });
-      else this.answerChoice(word);
+      this.answerChoice(word);
     };
     this.navToggleBtn.onclick = () => this.setNavMode(true);
     this.navBackBtn.onclick = () => this.setNavMode(false);
@@ -451,17 +438,6 @@ class Pane {
     this.select.onchange = () => {
       if (this.select.value === RENAME) { this.select.value = this.room || ''; this.renameRoom(); return; }
       if (this.select.value === MENU_OPTION) { this.deck.openMenu(this); return; }
-      if (this.select.value.startsWith(GK_OPTION)) {
-        const gkName = this.select.value.slice(GK_OPTION.length);
-        const g = null;
-        const other = this.deck.panes.find(p => p !== this && p.gk === gkName);
-        if (g && other) {
-          this.deck.swapPanes(this, other);
-          return;
-        }
-        if (g) this.deck.openGk(g, this);
-        return;
-      }
       const nextRoom = this.select.value;
       const other = this.deck.panes.find(p => p !== this && p.room === nextRoom);
       if (other) {
@@ -472,8 +448,7 @@ class Pane {
     };
     if (this.answersChatBtn) {
       this.answersChatBtn.onclick = () => {
-        if (this.gk) this.postGk({ type: 'roomdeck-view', view: 'chat' });
-        else this.setChatPref(this.showingChat() ? 'term' : 'chat');
+        this.setChatPref(this.showingChat() ? 'term' : 'chat');
       };
     }
     this.smaller.onclick = () => (this.isMenuPane ? this.deck.setSideFont(this.deck.sideFontSize() - 1) : this.setFont(this.fontSize() - 1));
@@ -560,7 +535,7 @@ class Pane {
         this._userScrolledUp = false;
       }
       this._lastScreenScrollTop = this.screen.scrollTop;
-      if (!this.showingChat() && !this.gk && !this.page && !this.isMenuPane) {
+      if (!this.showingChat() && !this.isMenuPane) {
         this.updateLatestBtn(this.isScreenScrolledUp());
       }
       if (this.screen.scrollTop <= 2 && this.histLines && !this.historyExhausted()) this.loadHistory();
@@ -718,7 +693,7 @@ class Pane {
   }
 
   fontKey() {
-    const key = this.room ? `fs:${this.room}` : this.gk ? `fs:gk:${this.gk}` : '';
+    const key = this.room ? `fs:${this.room}` : '';
     return key && isMobile() ? key.replace('fs:', 'fs:m:') : key;
   }
 
@@ -726,14 +701,7 @@ class Pane {
 
   setFont(px) {
     if (this.fontKey()) store.set(this.fontKey(), clampFs(px));
-    if (this.gk) this.sendView(); else this.applyFont();
-  }
-
-  sendView() {
-    this.fsVal.textContent = this.fontSize();
-    if (!this.frameEl || !this.deck.gkBase) return;
-    this.frameEl.contentWindow.postMessage({ type: 'roomdeck-view', fontSize: this.fontSize(), theme: resolveThemeName(currentTheme()) },
-      new URL(this.deck.gkBase).origin);
+    this.applyFont();
   }
 
   isAgy() {
@@ -765,7 +733,7 @@ class Pane {
   }
 
   paneSize() {
-    if (!this.room || this.gk || this.showingChat() || this.screen.hidden) return null;
+    if (!this.room || this.showingChat() || this.screen.hidden) return null;
     const cw = this.measure.getBoundingClientRect().width / 10;
     const ch = rowHeight(this.fontSize());
     if (!cw) return null;
@@ -816,7 +784,6 @@ class Pane {
     this._userScrolledUp = false;
     this._lastScreenScrollTop = 0;
     this._suppressScreenScroll = false;
-    this.wantedGk = null;
     this.wantedMenu = false;
     this.dropMenu();
     this.dropFrame();
@@ -840,7 +807,7 @@ class Pane {
   }
 
   chatAvailable() {
-    return Boolean(this.deck?.chatView && this.room && !this.gk && !this.page && !this.isMenuPane);
+    return Boolean(this.deck?.chatView && this.room && !this.isMenuPane);
   }
 
   showingChat() {
@@ -860,20 +827,12 @@ class Pane {
     this.setChatPref('term');
   }
 
-  updateGkControls() {
-    if (!this.gk) return;
-    if (this.answersChatBtn) this.answersChatBtn.hidden = false;
-    this.updateLatestBtn(Boolean(this.gkScrolledUp));
-    this.syncCommands();
-  }
-
   applyView({ focus = false } = {}) {
     if (!this.chat) return;
-    if (!this.room || this.gk || this.page || this.isMenuPane) {
+    if (!this.room || this.isMenuPane) {
       this.chat.close();
       this.chat.node.hidden = true;
       if (this.returnChatBar) this.returnChatBar.hidden = true;
-      if (this.gk) this.updateGkControls();
       return;
     }
     const avail = this.chatAvailable();
@@ -987,47 +946,33 @@ class Pane {
   }
 
   syncCommands() {
-    const target = this.room || this.gk;
-    const hideForChat = this.gk ? this.gkMode !== 'term' : false;
-    this.answers.hidden = !target || Boolean(this.gk) || hideForChat;
-    const inChat = !this.gk && Boolean(this.showingChat && this.showingChat());
+    const target = this.room;
+    this.answers.hidden = !target;
+    const inChat = Boolean(this.showingChat && this.showingChat());
     if (this.choices) this.choices.hidden = inChat;
     const split = this.deck?.conductor === true;
     const showTopics = split && this.room === 'main';
     for (const button of this.topicButtons || []) button.hidden = !showTopics;
     this.answers.classList.toggle('with-topics', showTopics);
     this.navToggleBtn.hidden = !target || inChat;
-    if (this.closeBtn) this.closeBtn.hidden = this.gk ? !isGkWorkRoomName(this.gk) : !isPersonalWorkRoom(this.room);
+    if (this.closeBtn) this.closeBtn.hidden = !isPersonalWorkRoom(this.room);
     if (!target) this.setNavMode(false);
   }
 
   setNavMode(on) {
-    const active = Boolean(on && (this.room || this.gk));
+    const active = Boolean(on && this.room);
     this.answers.classList.toggle('nav-mode', active);
     this.navKeys.hidden = !active;
   }
 
   sendNavKey(key) {
-    if (this.gk) {
-      this.postGk({ type: 'roomdeck-command', command: 'keys', key });
-      return;
-    }
     if (!this.room) return;
     this.typed(key === 'Enter');
     send(this, 'keys', key);
   }
 
-  postGk(message) {
-    if (this.frameEl && this.deck.gkBase) this.frameEl.contentWindow.postMessage(message, new URL(this.deck.gkBase).origin);
-  }
-
   command(name) {
-    if (this.gk) {
-      if (name === 'progress') this.postGk({ type: 'roomdeck-command', command: 'answer', text: COMMAND_TEXT[name] });
-      else this.postGk({ type: 'roomdeck-command', command: name });
-    } else {
-      this.submit(COMMAND_TEXT[name]);
-    }
+    this.submit(COMMAND_TEXT[name]);
   }
 
   submit(text) {
@@ -1038,82 +983,9 @@ class Pane {
     this.focus();
   }
 
-  // The VM's own cockpit page, loaded by the browser itself; the deck server never touches it (decision 37).
-  showGk(entry) {
-    entry = null;
-    if (!entry) return;
-    this.viewGen += 1;
-    clearTimeout(this.fitTimer);
-    this.fitTimer = null;
-    this.wantedGk = null;
-    this.wantedMenu = false;
-    this.dropMenu();
-    this.room = null;
-    this.sessionRef = null;
-    this.page = null;
-    this.gk = entry.name;
-    this.gkMode = 'chat';
-    this.gkCli = '';
-    this.gkScrolledUp = false;
-    if (this.gkBrowserBtn) {
-      this.gkBrowserBtn.href = `${new URL(entry.url).origin}/board/browser/`;
-      this.gkBrowserBtn.hidden = false;
-    }
-    this.screen.hidden = true;
-    this.chooser.hidden = true;
-    if (this.chat) this.applyView();
-    this.err.textContent = '';
-    this.cwd.textContent = new URL(entry.url).host;
-    if (!this.frameEl) {
-      this.frameEl = el('iframe', 'gk');
-      this.node.insertBefore(this.frameEl, this.answers);
-    }
-    // A frame reused from a report page needs the terminal's permissions before it navigates.
-    this.frameEl.setAttribute('allow', 'clipboard-read; clipboard-write');
-    this.frameEl.setAttribute('referrerpolicy', 'no-referrer');
-    if (!this.frameEl.src.startsWith(entry.url + '&')) {
-      this.frameEl.onload = () => { this.sendView(); this.deck.loadGkSummary(); };
-      this.frameEl.src = `${entry.url}&fontSize=${this.fontSize()}&theme=${resolveThemeName(currentTheme())}`;
-    }
-        this.syncCommands();
-    this.deck.changed();
-  }
-
-  showPage(key) {
-    this.viewGen += 1;
-    clearTimeout(this.fitTimer);
-    this.fitTimer = null;
-    this.wantedGk = null;
-    this.wantedMenu = false;
-    const page = this.deck.reportPage(key);
-    if (!page) return;
-    this.dropMenu();
-    this.dropFrame();
-    this.room = null;
-    this.sessionRef = null;
-    this.page = key;
-    this.screen.hidden = true;
-    this.chooser.hidden = true;
-    if (this.chat) this.applyView();
-    this.err.textContent = '';
-    this.cwd.textContent = page.title;
-    this.frameEl = el('iframe', 'gk');
-    this.frameEl.setAttribute('referrerpolicy', 'no-referrer');
-    this.node.insertBefore(this.frameEl, this.answers);
-    this.frameEl.src = page.url;
-        this.syncCommands();
-    this.deck.changed();
-  }
-
   dropFrame() {
     if (this.frameEl) { this.frameEl.remove(); this.frameEl = null; }
-    this.gk = null;
-    this.gkMode = null;
-    this.gkCli = '';
-    this.gkScrolledUp = false;
-    if (this.gkBrowserBtn) this.gkBrowserBtn.hidden = true;
-    this.page = null;
-      }
+  }
 
   showMenu() {
     this.viewGen += 1;
@@ -1122,7 +994,6 @@ class Pane {
     for (const p of this.deck.panes) {
       if (p !== this && p.isMenuPane) p.show(null, false);
     }
-    this.wantedGk = null;
     this.wantedMenu = false;
     this.dropFrame();
     this.room = null;
@@ -1381,18 +1252,6 @@ class Pane {
   }
 
   async closeRoom() {
-    if (this.gk) {
-      const session = this.gk;
-      const viewGen = this.viewGen;
-      const res = await this.deck.closeGkRoom(session);
-      if (!res) return;
-      if (!res.ok) {
-        if (this.viewGen === viewGen && this.gk === session) this.fail(res.error || 'Could not close room');
-        return;
-      }
-      if (this.viewGen === viewGen && this.gk === session) this.deck.removePane(this);
-      return;
-    }
     const target = this.captureTarget();
     try {
       await this.deck.closePersonalRoom(target.room, target.sessionRef);
@@ -1408,8 +1267,6 @@ class Pane {
     const holders = new Map();
     for (const p of d.panes.filter(p => p !== this)) {
       if (p.room) holders.set(`r:${p.room}`, p);
-      if (p.gk) holders.set(`g:${p.gk}`, p);
-      if (p.page) holders.set(`p:${p.page}`, p);
       if (p.isMenuPane) holders.set('m:menu', p);
     }
     const section = title => this.chooser.appendChild(el('div', 'sec-title', title));
@@ -1645,21 +1502,9 @@ const deck = {
   buildId: null,
   pendingReload: false,
   lastInputAt: 0,
-  gk: [],
-  gkSummary: { rooms: {}, states: {}, statesAt: 0, at: 0, completed: [] },
   completed: [],
   donePopover: null,
   _doneHoverTimer: null,
-  gkSummaryFrame: null,
-  gkSummaryLoaded: 0,
-  gkSummaryReady: false,
-  gkPostQueue: [],
-  gkPendingOps: new Map(),
-  gkPendingOpen: null,
-  gkOpenInFlight: false,
-  gkClosingSessions: new Set(),
-  gkDialogGen: 0,
-  gkOpSeq: 0,
   clients: [],
   home: '',
   source: null,
@@ -1687,7 +1532,6 @@ const deck = {
     this.refresh();
     window.addEventListener('focus', () => {
       this.refitAll();
-      this.refreshGkIfEmpty();
     });
     setInterval(() => this.refresh(), 10000);
     this.poll('api/usage', renderUsage, 60000, () => { document.getElementById('usage').textContent = ''; });
@@ -1733,8 +1577,6 @@ const deck = {
       if (node && node.dir && node.a && node.b) return { dir: node.dir, a: build(node.a), b: build(node.b) };
       const pane = new Pane(this);
       pane.wanted = node && node.room;
-      pane.wantedGk = node && node.gk;
-      pane.wantedPage = node && node.page;
       pane.wantedMenu = Boolean(node && node.menu);
       return { pane };
     };
@@ -1747,7 +1589,7 @@ const deck = {
   serialize(node) {
     if (node.pane) {
       if (node.pane.isMenuPane || node.pane.wantedMenu) return { menu: true };
-      return node.pane.gk || node.pane.wantedGk ? { gk: node.pane.gk || node.pane.wantedGk } : node.pane.page ? { page: node.pane.page } : { room: node.pane.room };
+      return { room: node.pane.room };
     }
     return { dir: node.dir, a: this.serialize(node.a), b: this.serialize(node.b) };
   },
@@ -1831,7 +1673,7 @@ const deck = {
   targetPane(pane) {
     if (pane) return pane;
     if (isMobile()) return this.active;
-    const isEmpty = p => !p.room && !p.gk && !p.page && !p.isMenuPane;
+    const isEmpty = p => !p.room && !p.isMenuPane;
     if (this.active && isEmpty(this.active)) return this.active;
     const empty = this.panes.find(isEmpty);
     if (empty) return empty;
@@ -1946,12 +1788,10 @@ const deck = {
   _applyInitialPanes() {
     const names = new Set(this.rooms.map(r => r.name));
     for (const p of this.panes) {
-      if (p.wantedGk) continue;
       if (p.wantedMenu) p.showMenu();
-      else if (this.reportPage(p.wantedPage)) p.showPage(p.wantedPage);
       else p.show(p.wanted && names.has(p.wanted) ? p.wanted : null, false);
     }
-    if (this.panes.length === 1 && !this.panes[0].wantedGk && !this.panes[0].isMenuPane && !this.panes[0].room && !this.panes[0].gk && !this.panes[0].page && names.has('main')) {
+    if (this.panes.length === 1 && !this.panes[0].isMenuPane && !this.panes[0].room && names.has('main')) {
       this.panes[0].show('main', false);
     }
   },
@@ -1969,7 +1809,6 @@ const deck = {
       if (res.status === 304) return;
       if (!res.ok) throw new Error(res.status);
       const etag = res.headers?.get?.('ETag');
-      if (etag) this._snapshotEtag = etag;
       const data = await res.json();
       if (seq <= this._appliedRefreshSeq) return;
       if (!data || !Array.isArray(data.rooms)) throw new Error('bad snapshot');
@@ -2034,7 +1873,8 @@ const deck = {
           pending.resumeClick();
         }
       }
-    } catch { /* keep the last list */ }
+      if (etag) this._snapshotEtag = etag;
+    } catch (err) { console.error('refresh failed:', err); }
   },
 
   playChime() {
@@ -2156,11 +1996,6 @@ const deck = {
     this.inFlightAsks.add(a.id);
     rerender();
     const payload = { id: a.id };
-    if (false) {
-      payload.live_gk = Object.entries(this.gkSummary.states || {})
-        .filter(([, st]) => st && st !== 'ended')
-        .map(([n]) => n);
-    }
     let res;
     try {
       res = await post('api/asks/open', payload);
@@ -2172,17 +2007,7 @@ const deck = {
       rerender();
     }
     const target = (res && res.room) || preTarget;
-    if ((res && res.gk) || isGkRoomName(target)) {
-      const g = null;
-      if (!g) {
-        this.askError = `${roomDisplayName(target)} is not open`;
-        rerender();
-        return;
-      }
-      this.openGk(g, this.targetPane());
-    } else {
-      this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.session_ref) || null);
-    }
+    this.openRoom(target, this.panes.some(p => p.room === target) ? null : this.targetPane(), (res && res.session_ref) || null);
   },
 
   async talkAsk(a) {
@@ -2421,12 +2246,10 @@ const deck = {
 
   swapPanes(a, b) {
     if (!a || !b || a === b) return;
-    const stateA = { room: a.room, gk: a.gk, page: a.page, menu: a.isMenuPane, ref: a.sessionRef };
-    const stateB = { room: b.room, gk: b.gk, page: b.page, menu: b.isMenuPane, ref: b.sessionRef };
+    const stateA = { room: a.room, menu: a.isMenuPane, ref: a.sessionRef };
+    const stateB = { room: b.room, menu: b.isMenuPane, ref: b.sessionRef };
     const applyState = (pane, st) => {
-      
       if (st.room) pane.show(st.room, true, st.ref || this.roomRef(st.room));
-      else if (st.page) pane.showPage(st.page);
       else if (st.menu) pane.showMenu();
       else pane.clear();
     };
@@ -2469,7 +2292,7 @@ const deck = {
     const map = new Map();
     const ensure = name => {
       const key = (name || '').trim() || 'Other';
-      if (!map.has(key)) map.set(key, { name: key, rooms: [], gk: [], cases: [] });
+      if (!map.has(key)) map.set(key, { name: key, rooms: [], cases: [] });
       return map.get(key);
     };
     for (const sec of (this.cases && Array.isArray(this.cases.sections)) ? this.cases.sections : []) {
@@ -2488,12 +2311,7 @@ const deck = {
       const entry = ensure(r.project || cwdName || 'Local work');
       if (!entry.rooms.includes(r.name)) entry.rooms.push(r.name);
     }
-    for (const g of this.gk || []) {
-      if (GK_FIXED.includes(g.name)) continue;
-      const entry = ensure('Remote');
-      if (!entry.gk.includes(g.name)) entry.gk.push(g.name);
-    }
-    return [...map.values()].sort((a, b) => (b.rooms.length + b.gk.length) - (a.rooms.length + a.gk.length));
+    return [...map.values()].sort((a, b) => b.rooms.length - a.rooms.length);
   },
 
   dotClassForSection(secId) {
@@ -2902,7 +2720,7 @@ const deck = {
 
   hasActiveWorkRooms(side) {
     if (side === 'conductor') return this.rooms.some(r => r.room && isPersonalWorkRoom(r.name));
-    return this.gk.some(g => isGkWorkRoomName(g.name));
+    return false;
   },
 
   visibleDoneItems(side) {
@@ -3129,7 +2947,7 @@ const deck = {
       if (alertText) item.append(el('span', 'alert', alertText));
       if (isShown) {
         item.appendChild(rowButton(ICONS.close, 'row-hide', `Hide ${name} pane`, () => {
-          const pane = this.panes.find(p => (isPrivate ? p.room : p.gk) === name);
+          const pane = this.panes.find(p => p.room === name);
           if (pane) this.removePane(pane);
         }));
       }
@@ -3273,14 +3091,13 @@ const deck = {
 
   renderRooms() {
     this.updateBadges();
-    const paneSig = this.panes.map(p => `${p.room || ''}|${p.gk || ''}|${p.page || ''}|${p.isMenuPane ? 1 : 0}|${p.chat?.cli || ''}|${p.chat?.pendingAction?.id || ''}`).join(';');
+    const paneSig = this.panes.map(p => `${p.room || ''}|${p.isMenuPane ? 1 : 0}|${p.chat?.cli || ''}|${p.chat?.pendingAction?.id || ''}`).join(';');
     const renderSig = JSON.stringify([
       this.rooms,
       this.asks,
       this.seenNotices || [],
       this._casesHash || '',
       this._asksHash || '',
-      this.gk,
       this.completed,
       this.completedAck,
       paneSig,
@@ -3299,7 +3116,7 @@ const deck = {
     if (side && sideScrolled) side.scrollTop = sideScrolled;
     for (const p of this.panes) {
       p.select.textContent = '';
-      if (!p.room && !p.gk && !p.page && !p.isMenuPane) { const o = el('option', '', '—'); o.value = ''; p.select.appendChild(o); }
+      if (!p.room && !p.isMenuPane) { const o = el('option', '', '—'); o.value = ''; p.select.appendChild(o); }
       const menuOpt = el('option', '', 'Menu');
       menuOpt.value = MENU_OPTION;
       p.select.appendChild(menuOpt);
@@ -3309,8 +3126,7 @@ const deck = {
         p.select.appendChild(o);
       }
       if (p.room) { const o = el('option', '', 'Rename…'); o.value = RENAME; p.select.appendChild(o); }
-      if (p.page) { const o = el('option', '', this.reportPage(p.page)?.title || p.page); o.value = ''; p.select.appendChild(o); }
-      p.select.value = p.isMenuPane ? MENU_OPTION : p.room || (p.gk ? GK_OPTION + p.gk : '');
+      p.select.value = p.isMenuPane ? MENU_OPTION : p.room || '';
       const rowData = p.room ? byName[p.room] : null;
       const state = rowData ? rowData.state : '';
       const activeAction = rowData?.pendingAction || p.chat?.pendingAction || null;
@@ -3351,7 +3167,7 @@ const deck = {
         p.chat.setNeedsTerminal(state === 'approval');
         p.chat.setRoomState?.(state || '');
       }
-      if (!p.room && !p.gk && !p.page && !p.isMenuPane) p.renderChooser();
+      if (!p.room && !p.isMenuPane) p.renderChooser();
     }
   },
 
@@ -3382,7 +3198,7 @@ const deck = {
         : `Close ${target}? This ends the session.`;
       if (!confirm(msg)) return;
     }
-    await post('api/close', { room: name, session_ref: sessionRef, id: this.roomId(name) });
+    await post('api/close', { room: name, session_ref: sessionRef, id: row?.id });
     for (const p of this.panes.filter(p => p.room === name && p.sessionRef === sessionRef)) {
       this.removePane(p);
     }
@@ -3587,7 +3403,7 @@ const deck = {
     narrowQuery.addEventListener('change', () => {
       document.documentElement.classList.toggle('mobile-mode', isMobile());
       this.applySideFont();
-      for (const p of this.panes) { if (p.gk) p.sendView(); else if (p.room) p.applyFont(); }
+      for (const p of this.panes) { if (p.room) p.applyFont(); }
     });
     const sideBackBtn = document.getElementById('side-back-room');
     if (sideBackBtn) {
@@ -3683,13 +3499,11 @@ const deck = {
     pick.onchange = () => {
       try { localStorage.setItem('theme', pick.value); } catch { /* storage unavailable */ }
       applyTheme(pick.value);
-      for (const p of this.panes) if (p.gk) p.sendView();
     };
     addEventListener('storage', ev => {
       if (ev.key === sideFontKey()) { this.applySideFont(); return; }
       if (ev.key !== 'theme') return;
       pick.value = currentTheme();
-      for (const p of this.panes) if (p.gk) p.sendView();
     });
     if (typeof document.addEventListener === 'function') {
       const clearPress = () => {

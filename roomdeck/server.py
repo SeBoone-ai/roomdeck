@@ -570,6 +570,7 @@ def submit_text(session, text, *, target=None, check_guard=True, allow_ask=False
         else:
             send_text(dest, text, paste=room.should_paste_text(text))
         settle = profile["paste_settle_s"] if room.should_paste_text(text) else profile["settle_s"]
+        settle = max(settle, float(profile.get("enter_pause_s") or 0))
         if is_bang:
             settle = max(settle, 0.15)
         if settle > 0:
