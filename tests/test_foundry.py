@@ -117,7 +117,7 @@ class FoundryUnitTests(unittest.TestCase):
             }
         ]
         payload = foundry.build_payload(rows, asks, {"status": "off", "projects": [], "tasks": []}, {}, now=now)
-        self.assertEqual(set(payload.keys()), {"at", "taskboard", "you", "conductor", "projects", "rooms", "reminds"})
+        self.assertEqual(set(payload.keys()), {"at", "taskboard", "you", "conductor", "projects", "projectRooms", "rooms", "reminds"})
         self.assertEqual(set(payload["you"].keys()), {"room", "running", "state", "ref"})
         self.assertEqual(set(payload["conductor"].keys()), {"shown", "running", "state", "ref"})
         self.assertEqual(len(payload["you"]["ref"]), 12)
@@ -288,6 +288,92 @@ class FoundryUnitTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT sql FROM sqlite_master ORDER BY name").fetchall(), schema_before)
             self.assertEqual(conn.execute("SELECT * FROM tasks ORDER BY id").fetchall(), rows_before)
             conn.close()
+
+    def test_project_rooms_states_zero_leak_and_links(self):
+        now = 2000000100.0
+        pid_awake = "proj_aaaaaaaaaaaa"
+        pid_starting = "proj_bbbbbbbbbbbb"
+        pid_setup = "proj_cccccccccccc"
+        pid_resting = "proj_dddddddddddd"
+        board_data = {
+            "status": "ok",
+            "projects": [
+                {"id": pid_awake, "name": "Alpha", "archived": False},
+                {"id": pid_starting, "name": "Beta", "archived": False},
+                {"id": pid_setup, "name": "Gamma", "archived": False},
+                {"id": pid_resting, "name": "Delta", "archived": False},
+            ],
+            "tasks": [],
+        }
+        rows = [
+            {"name": "pj-aaaaaaaaaaaa", "id": "PA_ID", "created": "2000000090", "room": True, "state": "working"},
+            {"name": "pj-bbbbbbbbbbbb", "id": "PB_ID", "created": "2000000090", "room": True, "state": "input"},
+            {"name": "pj-cccccccccccc", "id": "PC_ID", "created": "2000000000", "room": True, "state": "input"},
+            {"name": "room-1", "id": "W1_ID", "created": "2000000090", "room": True, "state": "working"},
+        ]
+        jobs = {
+            "job-live": {"room": "room-1", "at": 2000000095, "project": pid_resting},
+            "job-hold": {"room": "room-2", "at": 2000000050, "state": "hold", "project": pid_resting},
+        }
+        asks = [
+            {"id": "ask-pj", "kind": "ask", "room": "pj-aaaaaaaaaaaa", "text": "Need approval for release"},
+        ]
+        pj_input = [
+            {"project": pid_awake, "name": "Alpha", "state": "awake", "client": "claude", "queued": 1, "questions": 1, "handoff": "SECRET_HANDOFF", "work_dir": "/SECRET_DIR", "last_error": "SECRET_ERR"},
+            {"project": pid_starting, "name": "Beta", "state": "starting", "client": "codex", "queued": 0, "questions": 0},
+            {"project": pid_setup, "name": "Gamma", "state": "starting", "client": "claude", "queued": 0, "questions": 0},
+            {"project": pid_resting, "name": "Delta", "state": "resting", "client": "claude", "queued": 0, "questions": 0},
+        ]
+        payload = foundry.build_payload(rows, asks, board_data, jobs, now=now, project_rooms_data=pj_input)
+
+        # pj-* rooms are never emitted as standalone worker cards
+        self.assertEqual([r["name"] for r in payload["rooms"]], ["room-1"])
+        # job without task still links worker to job["project"]
+        self.assertEqual(payload["rooms"][0]["project"], pid_resting)
+
+        # All 4 projects appear even with 0 open tasks
+        self.assertEqual({p["id"] for p in payload["projects"]}, {pid_awake, pid_starting, pid_setup, pid_resting})
+
+        # Remind on pj-aaaaaaaaaaaa maps to Alpha project card
+        self.assertEqual(payload["reminds"][0]["project"], pid_awake)
+
+        # Strict allowlist & states
+        by_pid = {p["project"]: p for p in payload["projectRooms"]}
+        self.assertEqual(by_pid[pid_awake]["state"], "working")
+        self.assertEqual(by_pid[pid_starting]["state"], "starting")
+        self.assertEqual(by_pid[pid_setup]["state"], "setup")
+        self.assertEqual(by_pid[pid_resting]["state"], "resting")
+        self.assertEqual(by_pid[pid_resting]["pausedJobs"], 1)
+        for item in payload["projectRooms"]:
+            self.assertEqual(set(item.keys()), {"project", "name", "ref", "state", "client", "queued", "questions", "pausedJobs"})
+        serialized = json.dumps(payload)
+        for secret in ("SECRET_HANDOFF", "/SECRET_DIR", "SECRET_ERR"):
+            self.assertNotIn(secret, serialized)
+
+    def test_foundry_has_no_post_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = pathlib.Path(tmp) / "state"
+            cfg_on = pathlib.Path(tmp) / "config-on.json"
+            cfg_on.write_text(json.dumps({"foundry": {"enabled": True}}), encoding="utf-8")
+            srv, port = _make_server()
+            try:
+                with mock.patch.dict(os.environ, {"ROOMDECK_STATE": str(state_dir), "ROOMDECK_CONFIG": str(cfg_on)}), \
+                     mock.patch.object(server, "ALLOWED_HOSTS", {"localhost", "127.0.0.1"}), \
+                     mock.patch.object(server, "ALLOWED_ORIGINS", {f"http://127.0.0.1:{port}"}), \
+                     mock.patch.object(server, "DEVICES", None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn.request("POST", "/api/foundry", body=b"{}", headers={
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Content-Type": "application/json",
+                    })
+                    res = conn.getresponse()
+                    res.read()
+                    conn.close()
+                    self.assertIn(res.status, (400, 404, 405))
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
     def test_install_files_include_all_foundry_assets(self):
         required = (

@@ -28,10 +28,13 @@
 
   const STATE_META = {
     needs_you: { label: 'Needs you', shape: 'diamond' },
+    setup: { label: 'Open to finish setup', shape: 'diamond' },
     working: { label: 'Working', shape: 'circle' },
+    starting: { label: 'Starting', shape: 'ring' },
     input: { label: 'Idle', shape: 'hollow' },
     idle: { label: 'Idle', shape: 'hollow' },
     standby: { label: 'Idle', shape: 'hollow' },
+    resting: { label: 'Resting', shape: 'dashed' },
     failed: { label: 'Failed', shape: 'triangle' },
     ended: { label: 'Ended', shape: 'square' },
     stopped: { label: 'Not running', shape: 'dashed' },
@@ -85,6 +88,9 @@
 
   function normalizeStateKey(rawState, hasRemind) {
     if (hasRemind || rawState === 'approval') return 'needs_you';
+    if (rawState === 'setup') return 'setup';
+    if (rawState === 'starting') return 'starting';
+    if (rawState === 'resting') return 'resting';
     if (rawState === 'working') return 'working';
     if (rawState === 'input' || rawState === 'idle' || rawState === 'standby') return 'idle';
     if (rawState === 'failed') return 'failed';
@@ -223,12 +229,22 @@
     openDialog(r.title || r.name, body, actions, opener);
   }
 
-  function openProjectDialog(proj, roomCount, reminds, boardStatus, opener) {
+  function openProjectDialog(proj, pjRoom, roomCount, reminds, boardStatus, opener) {
     const body = [
       makeKv('Project', proj.name),
       makeKv('Open tasks', String(proj.openTasks || 0)),
-      makeKv('Live rooms', String(roomCount)),
+      makeKv('Live workers', String(roomCount)),
     ];
+    if (pjRoom) {
+      const pjKey = normalizeStateKey(pjRoom.state, reminds.length > 0);
+      body.push(makeKv('Room state', (STATE_META[pjKey] || STATE_META.unknown).label));
+      if (pjRoom.pausedJobs > 0) {
+        body.push(makeKv('Paused jobs', String(pjRoom.pausedJobs)));
+      }
+      if (pjRoom.questions > 0) {
+        body.push(makeKv('Questions', String(pjRoom.questions)));
+      }
+    }
     if (reminds.length) {
       for (const item of reminds) {
         const card = el('div', 'fn-remind-item');
@@ -242,8 +258,13 @@
       }
     }
     const actions = [];
+    if (pjRoom && (pjRoom.state === 'resting' || pjRoom.state === 'setup')) {
+      const wakeLink = el('a', 'fn-btn primary', pjRoom.state === 'setup' ? 'Open to finish setup' : 'Wake');
+      wakeLink.href = `./?from=foundry&wake=${encodeURIComponent(proj.id)}`;
+      actions.push(wakeLink);
+    }
     if (boardStatus === 'ok') {
-      const openBoard = el('a', 'fn-btn primary', 'Open in TaskBoard');
+      const openBoard = el('a', pjRoom && pjRoom.state === 'resting' ? 'fn-btn' : 'fn-btn primary', 'Open in TaskBoard');
       openBoard.href = `board?project=${encodeURIComponent(proj.id)}`;
       actions.push(openBoard);
     }
@@ -381,8 +402,10 @@
 
     const rooms = Array.isArray(data.rooms) ? data.rooms : [];
     const projects = Array.isArray(data.projects) ? data.projects : [];
+    const projectRooms = Array.isArray(data.projectRooms) ? data.projectRooms : [];
     const reminds = Array.isArray(data.reminds) ? data.reminds : [];
     const projectMap = new Map(projects.map(p => [p.id, p]));
+    const pjRoomMap = new Map(projectRooms.map(pj => [pj.project, pj]));
 
     const workingCount = rooms.filter(r => r.state === 'working').length;
     $('fn-working-count').textContent = `${workingCount} working`;
@@ -498,25 +521,34 @@
       const group = el('div', 'fn-group');
       const pRooms = roomsByProject.get(proj.id) || [];
       const pReminds = remindsByProject.get(proj.id) || [];
-      const pCard = el('button', 'fn-card is-project');
+      const pjRoom = pjRoomMap.get(proj.id) || null;
+      const pjStateKey = pjRoom ? normalizeStateKey(pjRoom.state, pReminds.length > 0) : '';
+      const pCardCls = pjRoom ? `fn-card is-project state-${pjStateKey}` : 'fn-card is-project';
+      const pCard = el('button', pCardCls);
       pCard.type = 'button';
       pCard.dataset.projectId = proj.id;
       pCard.dataset.trunkTarget = '1';
+      if (pjRoom && pjRoom.state === 'working') pCard.dataset.working = '1';
       const head = el('div', 'fn-card-head');
       head.appendChild(el('span', 'fn-card-title', proj.name));
-      if (pReminds.length) head.appendChild(makeBellBadge(pReminds.length));
+      const bellCount = pReminds.length;
+      if (bellCount > 0) head.appendChild(makeBellBadge(bellCount));
       const meta = el('div', 'fn-card-meta');
+      if (pjRoom) meta.appendChild(makeStateTag(pjStateKey));
       meta.appendChild(el('span', '', `${proj.openTasks || 0} open`));
+      if (pjRoom && pjRoom.pausedJobs > 0) {
+        meta.appendChild(el('span', '', `${pjRoom.pausedJobs} paused`));
+      }
       if (pRooms.length) meta.appendChild(el('span', '', `${pRooms.length} live`));
       pCard.append(head, meta);
-      pCard.onclick = () => openProjectDialog(proj, pRooms.length, pReminds, data.taskboard, pCard);
+      pCard.onclick = () => openProjectDialog(proj, pjRoom, pRooms.length, pReminds, data.taskboard, pCard);
       group.appendChild(pCard);
 
       const roomBox = el('div', 'fn-group-rooms' + (pRooms.length ? '' : ' is-empty'));
       if (pRooms.length) {
         for (const r of pRooms) roomBox.appendChild(buildRoomCard(r, false));
       } else {
-        roomBox.appendChild(el('span', 'fn-resting', 'Resting'));
+        roomBox.appendChild(el('span', 'fn-resting', 'No live workers'));
       }
       group.appendChild(roomBox);
       groups.appendChild(group);

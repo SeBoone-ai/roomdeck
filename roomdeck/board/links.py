@@ -102,15 +102,16 @@ def resolve_room_links(
                 continue
             jkey, job = valid_jobs[0]
             tid = _job_task_id(jkey, job)
-            if not tid:
+            job_pid = str(job.get("project") or "").strip()
+            task = tasks_by_id.get(tid) if tid else None
+            if task:
+                pid = str(task.get("project_id") or "").strip() or job_pid
+                if pid and projects_by_id is not None and pid not in projects_by_id:
+                    continue
+                resolved[name] = {"task_id": tid, "project_id": pid}
                 continue
-            task = tasks_by_id.get(tid)
-            if not task:
-                continue
-            pid = str(task.get("project_id") or "").strip()
-            if pid and projects_by_id is not None and pid not in projects_by_id:
-                continue
-            resolved[name] = {"task_id": tid, "project_id": pid}
+            if job_pid and (projects_by_id is None or job_pid in projects_by_id):
+                resolved[name] = {"task_id": tid, "project_id": job_pid}
             continue
 
         candidates = []

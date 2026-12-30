@@ -3361,7 +3361,8 @@ const deck = {
     const askId = sp.get('ask') || '';
     const view = sp.get('view') || '';
     const startRole = sp.get('start') || '';
-    if (!roomName && !askId && !view && !startRole) return;
+    const wakeProject = sp.get('wake') || '';
+    if (!roomName && !askId && !view && !startRole && !wakeProject) return;
 
     const showNotice = msg => {
       const hint = document.getElementById('task-hint');
@@ -3392,10 +3393,26 @@ const deck = {
       this.selectTab('remind');
     } else if (startRole === 'main' || startRole === 'conductor') {
       this.newRoom(null, false, startRole);
+    } else if (/^proj_[0-9a-f]{12}$/.test(wakeProject)) {
+      const pj = (this.projectRooms || []).find(p => p && p.project === wakeProject);
+      const label = (pj && pj.name) || 'project';
+      this.confirmAction({
+        title: `Wake ${label}?`,
+        body: 'This opens the project room and loads its handoff note.',
+        confirmLabel: 'Wake',
+      }).then(async ok => {
+        if (!ok) return;
+        try {
+          await post('api/project-rooms/wake', { project: wakeProject });
+          this.refresh();
+        } catch (err) {
+          this.showAskToast((err && err.message) || 'Could not wake project room', true);
+        }
+      });
     }
 
     try {
-      for (const key of ['room', 'ref', 'id', 'ask', 'view', 'start']) sp.delete(key);
+      for (const key of ['room', 'ref', 'id', 'ask', 'view', 'start', 'wake']) sp.delete(key);
       const next = sp.toString();
       const url = location.pathname + (next ? `?${next}` : '') + location.hash;
       history.replaceState(null, '', url);
