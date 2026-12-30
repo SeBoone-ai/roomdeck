@@ -89,6 +89,10 @@ The platform entry points share the same Python installer. Updates replace progr
 
 ![RoomDeck screenshot](docs/screenshot.png)
 
+![Foundry animated Canvas concept demo](docs/foundry-demo.gif)
+
+*Concept demo (dummy data): animated Canvas Foundry workflow (`Plan -> Build -> Review -> Done`). **Not included in v0.6.0** — v0.6.0 ships the read-only HTML/SVG `/foundry` map instead. / 動作イメージ（ダミーデータ）: v0.6.0 に含まれるのは読み取り専用の HTML/SVG 版 `/foundry` であり、このアニメーション版ではありません。*
+
 - **Zero external dependencies**: Python 3 standard library + Vanilla HTML/JS/CSS + `tmux` only. No `npm`, no `pip`, no `ttyd`.
 - **Chat-first UI with 3 CLI parsers**: Log- and hook-driven chat stream for `Claude Code`, `Codex CLI`, and `Antigravity CLI`, with a per-room and global **Deck / Terminal** toggle (terminal kept for troubleshooting), comfortable prose typography (`1.75` line-height and `5px` list spacing), animated active thinking indicator, one-click question/approval/cancel buttons (including TUI `PreToolUse` / Codex confirmation detection), permission mode selection on new rooms, and a side-by-side sanitized Markdown/HTML viewer.
 - **Safer approval dialogs**: Approval prompts render full `<pre>` command previews, verify the command server-side before approving (`verify_dialog_command`), and enforce a 500ms misclick guard on approval buttons.
