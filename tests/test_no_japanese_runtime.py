@@ -54,6 +54,7 @@ ALLOWLIST_PATTERNS = {
 STRICT_NEW_FILES_PREFIXES = (
     "roomdeck/board/",
     "roomdeck/foundry.py",
+    "roomdeck/roles/",
     "roomdeck/static/board.",
     "roomdeck/static/foundry.",
     "bin/roomdeck-board",

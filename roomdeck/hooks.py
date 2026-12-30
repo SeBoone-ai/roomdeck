@@ -10,10 +10,95 @@ from pathlib import Path
 
 ROOM_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 SUMMARY_KEYS = ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description")
+ROLE_CARD_LIMIT = 6000
+_ROLE_MAP = {
+    "main": "talk",
+    "talk": "talk",
+    "conductor": "conductor",
+    "project": "project",
+    "worker": "worker",
+}
 
 
 def state_dir():
     return Path(os.environ.get("ROOMDECK_STATE") or Path.home() / ".local/state/roomdeck")
+
+
+def config_path():
+    return Path(os.environ.get("ROOMDECK_CONFIG") or Path.home() / ".config/roomdeck/config.json")
+
+
+def is_full_stack_mode():
+    """True only when config explicitly sets stack.mode to 'full'."""
+    try:
+        data = json.loads(config_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    stack = data.get("stack") if isinstance(data, dict) else None
+    return isinstance(stack, dict) and stack.get("mode") == "full"
+
+
+def normalize_role(role):
+    if not isinstance(role, str):
+        return ""
+    return _ROLE_MAP.get(role.strip().lower(), "")
+
+
+def roles_dir():
+    return Path(__file__).resolve().parent / "roles"
+
+
+def role_card_path(role):
+    mapped = normalize_role(role)
+    if not mapped:
+        raise ValueError(f"unknown role: {role!r}")
+    return roles_dir() / f"{mapped}.md"
+
+
+def skill_path_for_role(role):
+    mapped = normalize_role(role)
+    if not mapped:
+        return ""
+    return str(Path(__file__).resolve().parents[1] / "skills" / f"roomdeck-{mapped}" / "SKILL.md")
+
+
+def load_role_card(role):
+    """Read and render a role card markdown file capped at ROLE_CARD_LIMIT chars."""
+    mapped = normalize_role(role)
+    if not mapped:
+        return ""
+    path = roles_dir() / f"{mapped}.md"
+    if not path.is_file():
+        return ""
+    text = path.read_text(encoding="utf-8")
+    skill_path = skill_path_for_role(mapped)
+    text = text.replace("{{SKILL_PATH}}", skill_path)
+    if len(text) > ROLE_CARD_LIMIT:
+        text = text[:ROLE_CARD_LIMIT].rstrip()
+    return text
+
+
+def session_start_context(role):
+    """Return role card context for SessionStart only when stack.mode == 'full'."""
+    if not is_full_stack_mode():
+        return ""
+    return load_role_card(role)
+
+
+def build_session_start_output(cli, role):
+    """Return JSON string for Claude/Codex SessionStart hook output, or '' when inactive."""
+    text = session_start_context(role)
+    if not text:
+        return ""
+    return json.dumps(
+        {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": text,
+            }
+        },
+        ensure_ascii=False,
+    )
 
 
 def hooks_dir():
