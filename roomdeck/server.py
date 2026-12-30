@@ -419,7 +419,8 @@ def _foundry_payload():
             jobs = topics.read_json(topics.folder() / "traffic", {})
         except (OSError, ValueError):
             jobs = {}
-        payload = foundry.build_payload(rows, asks, board_data, jobs)
+        pj_data = project_rooms.list_rooms() if project_rooms.is_enabled() else []
+        payload = foundry.build_payload(rows, asks, board_data, jobs, project_rooms_data=pj_data)
         _foundry_cache["at"] = time.monotonic()
         _foundry_cache["payload"] = payload
         return payload

@@ -279,9 +279,18 @@ html, body {
   border-color: rgba(248, 113, 113, 0.7);
 }
 
-.fn-card.state-stopped {
+.fn-card.state-stopped,
+.fn-card.state-resting {
   border-style: dashed;
   opacity: 0.85;
+}
+
+.fn-card.state-starting {
+  border-color: rgba(148, 163, 184, 0.65);
+}
+
+.fn-card.state-setup {
+  border-color: rgba(251, 191, 36, 0.72);
 }
 
 .fn-card-head {
@@ -331,12 +340,15 @@ html, body {
   color: var(--fn-fg);
 }
 
-.fn-state-tag.state-needs_you { color: var(--fn-warn); }
+.fn-state-tag.state-needs_you,
+.fn-state-tag.state-setup { color: var(--fn-warn); }
 .fn-state-tag.state-working { color: var(--fn-accent); }
 .fn-state-tag.state-idle { color: var(--fn-ok); }
 .fn-state-tag.state-failed { color: var(--fn-danger); }
 .fn-state-tag.state-ended,
 .fn-state-tag.state-stopped,
+.fn-state-tag.state-resting,
+.fn-state-tag.state-starting,
 .fn-state-tag.state-unknown { color: var(--fn-muted); }
 
 .fn-shape {

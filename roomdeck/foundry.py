@@ -17,6 +17,11 @@ _QUESTION_TOOL_NAMES = frozenset({"AskUserQuestion", "request_user_input_async",
 _APPROVAL_ACTION_KINDS = frozenset({"permission_approval", "plan_approval"})
 _TITLE_MAX = 80
 _TEXT_MAX = 160
+_SETUP_WAIT_SECONDS = 60.0
+
+
+def _is_excluded_room_card(name: str) -> bool:
+    return name in _EXCLUDED_ROOM_CARDS or room.is_project_room(name)
 
 
 def settings() -> dict[str, Any]:
@@ -102,15 +107,37 @@ def _has_unreleased_jobs(jobs: Any) -> bool:
     return False
 
 
+def _project_id_for_room(rname: str, room_links: dict[str, dict[str, str]], projects_by_id: dict[str, dict[str, Any]]) -> str:
+    if room.is_project_room(rname):
+        cand = room.project_id_from_room(rname)
+        return cand if cand in projects_by_id else ""
+    return room_links.get(rname, {}).get("project_id", "")
+
+
+def _paused_jobs_by_project(jobs: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if not isinstance(jobs, dict):
+        return counts
+    for job in jobs.values():
+        if not isinstance(job, dict) or job.get("state") != "hold":
+            continue
+        pid = str(job.get("project") or "").strip()
+        if pid:
+            counts[pid] = counts.get(pid, 0) + 1
+    return counts
+
+
 def build_payload(
     rows: list[dict[str, Any]],
     asks: list[dict[str, Any]],
     board: dict[str, Any],
     jobs: dict[str, Any] | None,
     now: float | None = None,
+    project_rooms_data: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the strictly allowlisted GET /api/foundry JSON payload."""
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))
+    now_ts = time.time() if now is None else now
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
     board_status = str((board or {}).get("status") or "off")
     if board_status not in ("off", "ok", "error"):
         board_status = "error"
@@ -162,8 +189,8 @@ def build_payload(
             cand = str(tasks_by_id[src_tid].get("project_id") or "").strip()
             if cand in projects_by_id:
                 proj_id = cand
-        if not proj_id and rname in room_links:
-            proj_id = room_links[rname].get("project_id", "")
+        if not proj_id:
+            proj_id = _project_id_for_room(rname, room_links, projects_by_id)
         text = _cut(ask.get("text") or ask.get("question") or "Pending question", _TEXT_MAX)
         reminds.append(
             {
@@ -188,7 +215,7 @@ def build_payload(
         is_a = is_remind_approval_room(row)
         if not is_q and not is_a:
             continue
-        proj_id = room_links.get(rname, {}).get("project_id", "")
+        proj_id = _project_id_for_room(rname, room_links, projects_by_id)
         ref = _room_ref(row)
         if is_q:
             reminds.append(
@@ -227,8 +254,8 @@ def build_payload(
             cand = str(tasks_by_id[src_tid].get("project_id") or "").strip()
             if cand in projects_by_id:
                 proj_id = cand
-        if not proj_id and rname in room_links:
-            proj_id = room_links[rname].get("project_id", "")
+        if not proj_id:
+            proj_id = _project_id_for_room(rname, room_links, projects_by_id)
         text = _cut(ask.get("recommend") or ask.get("text") or "Decision waiting", _TEXT_MAX)
         reminds.append(
             {
@@ -250,13 +277,52 @@ def build_payload(
     live_project_ids = {
         link.get("project_id", "")
         for rname, link in room_links.items()
-        if rname not in _EXCLUDED_ROOM_CARDS and by_name.get(rname, {}).get("room")
+        if not _is_excluded_room_card(rname) and by_name.get(rname, {}).get("room")
     }
+
+    paused_counts = _paused_jobs_by_project(jobs)
+    project_rooms_out: list[dict[str, Any]] = []
+    project_room_ids: set[str] = set()
+    for pj in project_rooms_data or []:
+        if not isinstance(pj, dict):
+            continue
+        pid = str(pj.get("project") or "").strip()
+        if not pid or pid not in projects_by_id:
+            continue
+        rname = room.project_room_name(pid) if room.PROJECT_ID_RE.fullmatch(pid) else ""
+        rrow = by_name.get(rname) if rname and rname in by_name and by_name[rname].get("room") else None
+        ref = _room_ref(rrow) if rrow else ""
+        raw_state = str(pj.get("state") or "resting").strip().lower()
+        if raw_state == "awake" and rrow:
+            pj_state = str(rrow.get("state") or "awake")
+        elif raw_state == "starting" and rrow:
+            created = board_links.parse_epoch_seconds(rrow.get("created"))
+            if created is not None and (now_ts - created) >= _SETUP_WAIT_SECONDS:
+                pj_state = "setup"
+            else:
+                pj_state = "starting"
+        elif raw_state in ("starting", "setup", "resting", "awake"):
+            pj_state = raw_state
+        else:
+            pj_state = "resting"
+        project_room_ids.add(pid)
+        project_rooms_out.append(
+            {
+                "project": pid,
+                "name": _cut(pj.get("name") or projects_by_id[pid].get("name") or pid, _TITLE_MAX),
+                "ref": ref,
+                "state": pj_state,
+                "client": str(pj.get("client") or ""),
+                "queued": int(pj.get("queued") or 0),
+                "questions": int(pj.get("questions") or 0),
+                "pausedJobs": paused_counts.get(pid, 0),
+            }
+        )
 
     projects_out: list[dict[str, Any]] = []
     for pid, proj in projects_by_id.items():
         cnt = open_counts.get(pid, 0)
-        if cnt > 0 or pid in live_project_ids:
+        if cnt > 0 or pid in live_project_ids or pid in project_room_ids:
             projects_out.append(
                 {
                     "id": pid,
@@ -283,7 +349,7 @@ def build_payload(
 
     rooms_out: list[dict[str, Any]] = []
     for row in live_rows:
-        if not row.get("room") or row["name"] in _EXCLUDED_ROOM_CARDS:
+        if not row.get("room") or _is_excluded_room_card(str(row["name"])):
             continue
         rname = str(row["name"])
         link = room_links.get(rname, {})
@@ -308,6 +374,7 @@ def build_payload(
         "you": you_obj,
         "conductor": cond_obj,
         "projects": projects_out,
+        "projectRooms": project_rooms_out,
         "rooms": rooms_out,
         "reminds": reminds,
     }
