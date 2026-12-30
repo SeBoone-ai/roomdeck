@@ -799,6 +799,19 @@ def decide_ask(body):
         if kind == "ask" and decision not in ("yes", "no"):
             raise ValueError("bad ask decision")
         decided_at = ask_store.now_iso()
+        outbox_entry = None
+        if kind == "proposal" and decision == "approve_rec":
+            msg = f"[deck->conductor] PROPOSAL-DECISION {ask_id} approve_rec: {item.get('recommend') or item.get('text') or ''}"
+            outbox_entry = (f"{ask_id}:{decision}", room.CONDUCTOR, msg, "")
+        elif kind == "ask":
+            label = "YES" if decision == "yes" else "NO"
+            target_room, original_closed = topics.resolve_ask_target(item)
+            suffix = " (original room closed)" if original_closed else ""
+            msg = f"[deck->{target_room}] ASK-DECISION {ask_id} {label}{suffix}"
+            expected_ref = "" if original_closed else str(item.get("session_ref") or "")
+            outbox_entry = (f"{ask_id}:{decision}", target_room, msg, expected_ref)
+        if outbox_entry is not None:
+            topics.enqueue_outbox(outbox_entry[0], outbox_entry[1], outbox_entry[2], session_ref=outbox_entry[3])
         ask_store.append_proposal_decision({
             "id": ask_id,
             "decision": decision,
@@ -809,24 +822,23 @@ def decide_ask(body):
             "decided_at": decided_at,
         })
         ask_store.save_asks([r for r in raw_asks if r.get("id") != ask_id], path)
-        return ("decided", item, decided_at)
+        return ("decided", item, outbox_entry)
 
-    status, item, _decided_at = ask_store.with_asks_lock(path, update)
+    status, item, outbox_entry = ask_store.with_asks_lock(path, update)
     if status == "idempotent":
         return {"ok": True, "id": ask_id, "decision": decision, "idempotent": True}
-    owner = str(item.get("room") or room.CONDUCTOR)
-    if item["kind"] == "proposal" and decision == "approve_rec":
-        msg = f"[deck->conductor] PROPOSAL-DECISION {ask_id} approve_rec: {item.get('recommend') or item.get('text') or ''}"
-        topics._deliver_line(room.CONDUCTOR, msg)
-    elif item["kind"] == "ask":
-        label = "YES" if decision == "yes" else "NO"
-        target_room = owner if room.tmux("has-session", "-t", f"={owner}").returncode == 0 else room.CONDUCTOR
-        topics._deliver_line(target_room, f"[deck->{target_room}] ASK-DECISION {ask_id} {label}")
+    queued = False
+    if outbox_entry is not None:
+        flush_res = topics.flush_outbox(only_id=outbox_entry[0])
+        queued = outbox_entry[0] not in flush_res.get("sent", [])
     try:
         topics.refresh_card()
     except Exception:
         pass
-    return {"ok": True, "id": ask_id, "decision": decision, "idempotent": False}
+    out = {"ok": True, "id": ask_id, "decision": decision, "idempotent": False}
+    if queued:
+        out["queued"] = True
+    return out
 
 
 def dismiss_all_asks(body):
@@ -855,27 +867,29 @@ def open_ask(body):
     item = next((r for r in load_asks() if r.get("id") == ask_id), None)
     if item is None:
         raise AskNotFoundError("ask not found")
-    owner = str(item.get("room") or item.get("from") or room.MAIN).strip()
-    candidates = [owner]
-    for fallback in (room.MAIN, room.CONDUCTOR):
-        if fallback not in candidates:
-            candidates.append(fallback)
-    target_room = next(
-        (name for name in candidates if room.is_room(name) and room.tmux("has-session", "-t", f"={name}").returncode == 0),
-        None,
-    )
-    if target_room is None:
+    target_room, original_closed = topics.resolve_ask_target(item, fallback_order=(room.CONDUCTOR, room.MAIN))
+    if not (room.is_room(target_room) and room.tmux("has-session", "-t", f"={target_room}").returncode == 0):
         raise room.RoomError("target room is not open", room.EXIT_UNAVAILABLE)
+    suffix = " (original room closed)" if original_closed else ""
     if reply_text:
-        line = f"[deck->{target_room}] ASK-REPLY {ask_id} {reply_text}"
+        line = f"[deck->{target_room}] ASK-REPLY {ask_id} {reply_text}{suffix}"
         mode = "reply"
     else:
         summary = " ".join(str(item.get("text") or "").split())
-        line = f"[deck->{target_room}] EXPLAIN {ask_id} {summary}"
+        line = f"[deck->{target_room}] EXPLAIN {ask_id} {summary}{suffix}"
         mode = "discuss"
-    delivered = topics._deliver_line(target_room, line)
+    delivered = bool(topics._deliver_line(target_room, line))
+    queued = False
+    if not delivered:
+        digest = hashlib.sha256(line.encode("utf-8")).hexdigest()[:8]
+        expected_ref = "" if original_closed else str(item.get("session_ref") or "")
+        topics.enqueue_outbox(f"{ask_id}:{mode}:{digest}", target_room, line, session_ref=expected_ref)
+        queued = True
     ask_store.update_ask(ask_id, lambda r: r.__setitem__("talk_opened_at", ask_store.now_iso()))
-    return {"ok": True, "room": target_room, "id": ask_id, "delivered": bool(delivered), "mode": mode}
+    out = {"ok": True, "room": target_room, "id": ask_id, "delivered": delivered, "mode": mode}
+    if queued:
+        out["queued"] = True
+    return out
 
 
 def talk_ask(body):
@@ -886,9 +900,16 @@ def talk_ask(body):
     if item is None:
         raise AskNotFoundError("ask not found")
     line = f"[deck->{room.MAIN}] PROPOSAL-TALK {ask_id} {item.get('text') or ''}"
-    delivered = topics._deliver_line(room.MAIN, line)
+    delivered = bool(topics._deliver_line(room.MAIN, line))
+    queued = False
+    if not delivered:
+        topics.enqueue_outbox(f"{ask_id}:talk", room.MAIN, line)
+        queued = True
     ask_store.update_ask(ask_id, lambda r: r.__setitem__("talk_opened_at", ask_store.now_iso()))
-    return {"ok": True, "room": room.MAIN, "delivered": delivered}
+    out = {"ok": True, "room": room.MAIN, "delivered": delivered}
+    if queued:
+        out["queued"] = True
+    return out
 
 
 def cpu_percent():

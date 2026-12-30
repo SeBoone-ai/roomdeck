@@ -1936,9 +1936,9 @@ const deck = {
       res = await post('api/asks/open', payload);
       a.talk_opened_at = a.talk_opened_at || new Date().toISOString();
       if (replyText) {
-        this.showAskToast(res && res.delivered ? 'Reply sent' : 'Target room is busy; check once idle', !res || !res.delivered);
+        this.showAskToast(res && res.delivered ? 'Reply sent' : (res && res.queued ? 'Saved; will be sent when the room is ready' : 'Target room is busy; check once idle'), !res || !res.delivered);
       } else {
-        this.showAskToast(res && res.delivered ? 'Opened in room' : 'Target room is busy; check once idle', !res || !res.delivered);
+        this.showAskToast(res && res.delivered ? 'Opened in room' : (res && res.queued ? 'Saved; will be sent when the room is ready' : 'Target room is busy; check once idle'), !res || !res.delivered);
       }
     } catch (err) {
       this.askError = (err && err.message) || 'Could not open target room';
@@ -1962,7 +1962,7 @@ const deck = {
     try {
       res = await post('api/asks/talk', { id: a.id });
       a.talk_opened_at = a.talk_opened_at || new Date().toISOString();
-      this.showAskToast(res && res.delivered ? 'Handed off to Talk' : 'Talk is busy; check once idle', true);
+      this.showAskToast(res && res.delivered ? 'Handed off to Talk' : (res && res.queued ? 'Saved; will be sent when the room is ready' : 'Talk is busy; check once idle'), true);
     } catch (err) {
       this.askError = (err && err.message) || 'Failed to hand off to Talk';
       return;

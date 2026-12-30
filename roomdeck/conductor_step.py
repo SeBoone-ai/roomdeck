@@ -123,22 +123,8 @@ def _append_audit(record: dict[str, Any]) -> None:
 
 
 def room_input_is_free(target: str) -> bool:
-    """True when target tmux room exists and is not blocked on an approval/question dialog."""
-    if room.tmux("has-session", "-t", f"={target}").returncode != 0:
-        return False
-    try:
-        status = chat.room_status(target)
-        if status.get("pending_action"):
-            return False
-    except Exception as exc:  # noqa: BLE001
-        log.warning("room_status check failed for %s: %s", target, exc)
-    try:
-        state = room.classify(target)
-        if state == "approval":
-            return False
-    except Exception as exc:  # noqa: BLE001
-        log.warning("room.classify failed for %s: %s", target, exc)
-    return True
+    """True when target tmux room is ready for automatic input."""
+    return room.is_ready_for_input(target)
 
 
 def deliver_to_room(target: str, text: str, *, paste_wait_s: float = 0.25) -> bool:
@@ -259,27 +245,11 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
                 )
 
         # 2. Drain open PASS tickets in receipt state (respecting recent `called` cooldown).
-        if room_input_is_free(room.CONDUCTOR):
-            for tpath in sorted(topics.folder().glob("t-*.json")):
-                ticket = topics.read_json(tpath)
-                if not isinstance(ticket, dict):
-                    continue
-                if ticket.get("action") != "pass" or ticket.get("state") != "receipt":
-                    continue
-                called_ts = ticket.get("called")
-                if isinstance(called_ts, (int, float)) and (ts - float(called_ts)) < PASS_REDELIVERY_COOLDOWN_S:
-                    continue
-                tid = str(ticket.get("id") or tpath.stem)
-                msg_path = Path(str(ticket["msg"])) if ticket.get("msg") else (topics.folder() / f"{tid}.msg")
-                if not msg_path.is_file():
-                    continue
-                line = f"[roomdeck->conductor] PASS {tid} read {msg_path}"
-                if dry_run:
-                    result["passes_delivered"].append(tid)
-                elif deliver_to_room(room.CONDUCTOR, line):
-                    ticket["called"] = ts
-                    topics.atomic(tpath, json.dumps(ticket, ensure_ascii=False, indent=2))
-                    result["passes_delivered"].append(tid)
+        result["passes_delivered"] = _drain_pending_passes(ts, dry_run=dry_run)
+
+        # 2b. Flush persistent outbox entries (decisions, replies, handoffs).
+        if not dry_run:
+            result["outbox"] = topics.flush_outbox(deliver_fn=lambda target, line: deliver_to_room(target, line))
 
         # 3. Settle completed work-room RPT done reports with close=request.
         # Only settle when traffic[key] is currently unreleased, assigned to src, and the report is
@@ -381,20 +351,45 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
         return result
 
 
+def _drain_pending_passes(ts: float, *, dry_run: bool = False) -> list[str]:
+    delivered: list[str] = []
+    if not room_input_is_free(room.CONDUCTOR):
+        return delivered
+    for tpath in sorted(topics.folder().glob("t-*.json")):
+        ticket = topics.read_json(tpath)
+        if not isinstance(ticket, dict):
+            continue
+        if ticket.get("action") != "pass" or ticket.get("state") != "receipt":
+            continue
+        called_ts = ticket.get("called")
+        if isinstance(called_ts, (int, float)) and (ts - float(called_ts)) < PASS_REDELIVERY_COOLDOWN_S:
+            continue
+        tid = str(ticket.get("id") or tpath.stem)
+        msg_path = Path(str(ticket["msg"])) if ticket.get("msg") else (topics.folder() / f"{tid}.msg")
+        if not msg_path.is_file():
+            continue
+        line = f"[roomdeck->conductor] PASS {tid} read {msg_path}"
+        if dry_run:
+            delivered.append(tid)
+        elif deliver_to_room(room.CONDUCTOR, line):
+            ticket["called"] = ts
+            topics.atomic(tpath, json.dumps(ticket, ensure_ascii=False, indent=2))
+            delivered.append(tid)
+    return delivered
+
+
 def maintenance_tick(*, now: float | None = None) -> dict[str, Any]:
     """Single lightweight tick called by the server background thread.
 
-    Runs only whichever opt-in conductor features are actually enabled in config.json:
-    - If auto_step is enabled: runs full step() (which also flushes notices & runs idle_handover).
-    - Otherwise: flushes due batched notices if notice_window_seconds > 0, and runs
-      idle_handover.run_pass() if idle_handover_close is enabled standalone.
+    Always retries queued delivery items (notices, PASS tickets, outbox) even when
+    auto_step is off; room-closing automation stays strictly gated on its own config flags.
     """
     ts = time.time() if now is None else float(now)
     if is_enabled():
         return {"mode": "auto_step", "step": step(now=ts)}
 
     actions: dict[str, Any] = {"mode": "partial"}
-    if conductor_notices.window_seconds() > 0 and conductor_notices.pending_notices():
+    if conductor_notices.pending_notices():
         if room_input_is_free(room.CONDUCTOR):
             actions["notices"] = conductor_notices.flush_due(
                 lambda line: deliver_to_room(room.CONDUCTOR, line),
@@ -402,6 +397,11 @@ def maintenance_tick(*, now: float | None = None) -> dict[str, Any]:
             )
         else:
             actions["notices"] = {"status": "conductor_busy"}
+    passes = _drain_pending_passes(ts)
+    if passes:
+        actions["passes_delivered"] = passes
+    if topics.read_outbox():
+        actions["outbox"] = topics.flush_outbox(deliver_fn=lambda target, line: deliver_to_room(target, line))
     try:
         from . import idle_handover
         if idle_handover.is_enabled():

@@ -78,7 +78,7 @@ def test_open_ask_fallback_and_errors(tmp_path, monkeypatch):
          mock.patch.object(server.topics, "_deliver_line", side_effect=lambda r, l: (delivered.append((r, l)), True)[1]):
         res = server.open_ask({"id": "ask-00000001", "text": "Hold"})
     assert res["room"] == "main"
-    assert delivered == [("main", "[deck->main] ASK-REPLY ask-00000001 Hold")]
+    assert delivered == [("main", "[deck->main] ASK-REPLY ask-00000001 Hold (original room closed)")]
 
     with mock.patch.object(room, "tmux", side_effect=_has_session_side_effect(set())):
         with pytest.raises(room.RoomError) as exc_info:
