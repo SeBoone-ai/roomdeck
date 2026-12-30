@@ -137,7 +137,7 @@ def _atomic_write(path, text):
 
 def claude_settings_path(role=None):
     """Ensure a Claude --settings JSON with hook definitions only (never statusLine)."""
-    is_work = role not in ("main", "conductor")
+    is_work = role not in ("main", "conductor", "project")
     name = "claude-settings-work.json" if is_work else "claude-settings-base.json"
     path = hooks_dir() / name
     cmd = str(hook_script_path())

@@ -403,6 +403,12 @@ def maintenance_tick(*, now: float | None = None) -> dict[str, Any]:
     if topics.read_outbox():
         actions["outbox"] = topics.flush_outbox(deliver_fn=lambda target, line: deliver_to_room(target, line))
     try:
+        from . import project_rooms
+        if project_rooms.is_enabled():
+            actions["project_rooms"] = project_rooms.tick(now=ts)
+    except ImportError:
+        pass
+    try:
         from . import idle_handover
         if idle_handover.is_enabled():
             actions["idle_handover"] = idle_handover.run_pass(_list_rooms_with_idle(ts), now=ts)
