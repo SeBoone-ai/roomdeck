@@ -308,18 +308,35 @@ def flush_outbox(deliver_fn=None, *, only_id=None, only_target=None):
     return {"status": "sent" if sent_ids else "waiting", "sent": sent_ids, "remaining": len(remaining)}
 
 
-def direct_pass(why=None, ctx=None, out=None, done=None, *, file_path=None, ref=None, source=None, deliver=None):
+def format_pass_line(ticket, msg_path, *, sender="main"):
+    """Single PASS formatter shared by initial delivery and retries."""
+    tid = str(ticket.get("id") or "")
+    pid = str(ticket.get("project") or "").strip()
+    if pid and room.PROJECT_ID_RE.fullmatch(pid):
+        return f"[{sender}->conductor] PASS {tid} project={pid} read {msg_path}"
+    return f"[{sender}->conductor] PASS {tid} read {msg_path}"
+
+
+def direct_pass(why=None, ctx=None, out=None, done=None, *, file_path=None, ref=None, source=None, deliver=None, project=None, board_task=None):
     _, msg_text = _parse_direct_pass_fields(why=why, ctx=ctx, out=out, done=done, file_path=file_path)
+    proj = str(project or "").strip()
+    if proj and not room.PROJECT_ID_RE.fullmatch(proj):
+        raise ValueError(f"invalid project id: {proj!r}")
+    btask = str(board_task or "").strip()
     with locked("operations"):
         main_ref = ref or room.session_ref("main") or "main"
         src = source or main_source()
         ticket = start("pass", main_ref, generation(), src)
+        if proj:
+            ticket["project"] = proj
+        if btask:
+            ticket["board_task"] = btask
         key = ticket["id"]
         msg_path = folder() / f"{key}.msg"
         atomic(msg_path, msg_text)
         if not receive_message(ticket):
             raise ValueError("invalid message format")
-        line = f"[main->conductor] PASS {key} read {msg_path}"
+        line = format_pass_line(ticket, msg_path, sender="main")
         if deliver is None:
             sent = _deliver_line("conductor", line)
         else:
@@ -378,8 +395,9 @@ def route(key, output, owner, after=None, **meta):
         prev = jobs.get(key)
         if isinstance(prev, dict) and prev.get("handover_path"):
             entry["prior_handover_path"] = prev["handover_path"]
-        if isinstance(prev, dict) and prev.get("board_task") and meta.get("board_task") is None:
-            entry["board_task"] = prev["board_task"]
+        for carry_key in ("board_task", "project", "ticket"):
+            if isinstance(prev, dict) and prev.get(carry_key) and meta.get(carry_key) is None:
+                entry[carry_key] = prev[carry_key]
         for mk, mv in meta.items():
             if mv is not None:
                 entry[mk] = mv
@@ -406,6 +424,32 @@ def hold_job(key, handover_path, ts=None):
     return True
 
 
+def _ticket_is_closed(ticket, jobs):
+    if ticket.get("state") == "done":
+        return True
+    if ticket.get("project"):
+        return False
+    tid = str(ticket.get("id") or "")
+    linked = [
+        jv for jk, jv in jobs.items()
+        if isinstance(jv, dict) and (jk == tid or jv.get("ticket") == tid)
+    ]
+    if not linked:
+        return False
+    return all(bool(j.get("released")) and j.get("state") != "hold" for j in linked)
+
+
+def _ticket_owner_label(ticket):
+    pid = str(ticket.get("project") or "").strip()
+    if pid and room.PROJECT_ID_RE.fullmatch(pid):
+        try:
+            from . import project_rooms
+            return project_rooms._project_name(pid)
+        except Exception:  # noqa: BLE001
+            return pid
+    return "conductor"
+
+
 def release(target_room, key):
     with locked("traffic"):
         path = folder() / "traffic"
@@ -414,6 +458,16 @@ def release(target_room, key):
             raise ValueError("task not routed to room")
         jobs[key]["released"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         atomic(path, json.dumps(jobs, ensure_ascii=False))
+    with locked("operations"):
+        jobs_now = read_json(folder() / "traffic", {})
+        job = jobs_now.get(key) if isinstance(jobs_now, dict) else None
+        cand_tid = str((job or {}).get("ticket") or key)
+        ticket = record(cand_tid)
+        if ticket and not ticket.get("project") and ticket.get("action") == "pass" and ticket.get("state") != "done":
+            if _ticket_is_closed(ticket, jobs_now):
+                ticket["state"] = "done"
+                ticket["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                save(ticket)
     refresh_card()
 
 
@@ -442,11 +496,14 @@ def refresh_card():
             ticket = read_json(p)
             if not isinstance(ticket, dict) or ticket.get("action") != "pass" or ticket.get("state") != "ready":
                 continue
+            if _ticket_is_closed(ticket, jobs):
+                continue
             tid = ticket.get("id", "")
             if tid in seen_tasks:
                 continue
             out_label = (ticket.get("body") or {}).get("OUT") or tid
-            active_lines.append(f"conductor {out_label} ({tid})")
+            owner_label = _ticket_owner_label(ticket)
+            active_lines.append(f"{owner_label} {out_label} ({tid})")
         active_text = "\n".join(active_lines) if active_lines else "none"
 
         asks = ask_store.read_raw_asks()
@@ -585,13 +642,49 @@ def record_report(source_room, kind, key, summary):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     atomic(reports_dir / f"{key}-{kind}.json", json.dumps(entry, ensure_ascii=False, indent=2))
-    conductor_notices.enqueue_or_deliver(
-        source_room,
-        kind,
-        key,
-        summary,
-        deliver_fn=lambda line: _deliver_line("conductor", line),
-    )
+    jobs = read_json(folder() / "traffic", {})
+    job = jobs.get(key) if isinstance(jobs, dict) else None
+    if not isinstance(job, dict) and key.startswith(("rev-", "consult-")):
+        for jk in _active_jobs_for_room(source_room):
+            if key.startswith(f"rev-{jk}") or key.startswith(f"consult-{jk}"):
+                job = jobs.get(jk)
+                break
+    pid = str((job or {}).get("project") or "").strip()
+    routed_to_project = False
+    if pid and room.PROJECT_ID_RE.fullmatch(pid):
+        try:
+            from . import project_rooms
+            if project_rooms.is_enabled():
+                item_hash = hashlib.sha256(f"{key}:{kind}:{summary}:{entry['ts']}".encode("utf-8")).hexdigest()[:12]
+                project_rooms.enqueue_inbox(
+                    pid,
+                    f"rpt-{key}-{kind}-{item_hash}",
+                    "report",
+                    {"room": source_room, "kind": kind, "key": key, "summary": summary, "ts": entry["ts"]},
+                )
+                if kind == "RPT":
+                    project_rooms.wake(pid, reason=f"report:{key}")
+                routed_to_project = True
+        except Exception:  # noqa: BLE001
+            routed_to_project = False
+
+    send_to_conductor = True
+    if routed_to_project:
+        try:
+            from . import conductor_step
+            if conductor_step.is_enabled():
+                send_to_conductor = False
+        except Exception:  # noqa: BLE001
+            pass
+
+    if send_to_conductor:
+        conductor_notices.enqueue_or_deliver(
+            source_room,
+            kind,
+            key,
+            summary,
+            deliver_fn=lambda line: _deliver_line("conductor", line),
+        )
     return entry
 
 
@@ -681,6 +774,8 @@ def main(argv=None):
     route_cmd.add_argument("--after")
     route_cmd.add_argument("--label")
     route_cmd.add_argument("--board-task")
+    route_cmd.add_argument("--project")
+    route_cmd.add_argument("--ticket")
 
     release_cmd = sub.add_parser("release")
     release_cmd.add_argument("room")
@@ -701,6 +796,8 @@ def main(argv=None):
     dp_cmd.add_argument("--done")
     dp_cmd.add_argument("--file")
     dp_cmd.add_argument("--proposal-id")
+    dp_cmd.add_argument("--project")
+    dp_cmd.add_argument("--board-task")
 
     card_cmd = sub.add_parser("card")
     card_cmd.add_argument("--active")
@@ -720,7 +817,16 @@ def main(argv=None):
     if args.cmd == "tickets":
         print(json.dumps(tickets(), ensure_ascii=False))
     elif args.cmd == "route":
-        print(*route(args.key, args.output, args.room, args.after, label=args.label, board_task=args.board_task))
+        print(*route(
+            args.key,
+            args.output,
+            args.room,
+            args.after,
+            label=args.label,
+            board_task=args.board_task,
+            project=args.project,
+            ticket=args.ticket,
+        ))
     elif args.cmd == "release":
         release(args.room, args.key)
     elif args.cmd == "report":
@@ -737,7 +843,15 @@ def main(argv=None):
             save_no_proposal_reason(args.key, args.no_proposal_reason, args.summary)
         record_report(args.room, args.kind, args.key, args.summary)
     elif args.cmd == "direct-pass":
-        res = direct_pass(why=args.why, ctx=args.ctx, out=args.out, done=args.done, file_path=args.file)
+        res = direct_pass(
+            why=args.why,
+            ctx=args.ctx,
+            out=args.out,
+            done=args.done,
+            file_path=args.file,
+            project=args.project,
+            board_task=args.board_task,
+        )
         status = "sent" if res["sent"] else "queued"
         print(f"PASS {res['id']} {status} {res['msg']}")
         if args.proposal_id:
