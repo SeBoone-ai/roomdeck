@@ -75,6 +75,39 @@ def cmd_add(args: argparse.Namespace) -> int:
     if ref:
         entry["session_ref"] = ref
 
+    if kind == "ask" and not getattr(args, "user_required", False) and sender in room.WORK:
+        try:
+            from roomdeck import project_rooms, topics
+            if project_rooms.is_enabled():
+                jobs = topics.read_json(topics.folder() / "traffic", {})
+                active = [
+                    (jk, jv) for jk, jv in (jobs.items() if isinstance(jobs, dict) else [])
+                    if isinstance(jv, dict) and not jv.get("released") and jv.get("room") == sender
+                ]
+                if len(active) == 1:
+                    job_key, job_info = active[0]
+                    pid = str(job_info.get("project") or "").strip()
+                    if pid and room.PROJECT_ID_RE.fullmatch(pid):
+                        try:
+                            sref = room.session_ref(sender)
+                        except Exception:
+                            sref = ""
+                        q = project_rooms.submit_question(
+                            pid,
+                            job_key=job_key,
+                            source_room=sender,
+                            session_ref=sref,
+                            text=text,
+                            case=case,
+                        )
+                        if getattr(args, "json", False):
+                            print(json.dumps({"id": q["id"], "routed": "project", "project": pid}, ensure_ascii=False))
+                        else:
+                            print(q["id"])
+                        return 0
+        except Exception:
+            pass
+
     if kind == "proposal":
         queued = ask_store.submit_proposal(entry, path)
         if queued is None:
@@ -174,6 +207,7 @@ def main(argv=None) -> int:
     p_add.add_argument("--dedup-key", default="")
     p_add.add_argument("--artifact-label", default="")
     p_add.add_argument("--recommend-brief", default="")
+    p_add.add_argument("--user-required", action="store_true", help="send directly to Remind, bypassing project room")
     p_add.add_argument("text")
     p_list = sub.add_parser("list")
     p_list.add_argument("--json", action="store_true")

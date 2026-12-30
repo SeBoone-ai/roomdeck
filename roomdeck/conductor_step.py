@@ -338,6 +338,15 @@ def step(*, force: bool = False, dry_run: bool = False, now: float | None = None
         # 5. Idle parked-room handover & close (opt-in hook).
         result["idle_handover"] = _run_idle_handover_hook(list(by_name.values()), now=ts, dry_run=dry_run)
 
+        # 5b. Project room wakes, rests, and timeout escalations.
+        if not dry_run:
+            try:
+                from . import project_rooms
+                if project_rooms.is_enabled():
+                    result["project_rooms"] = project_rooms.tick(now=ts)
+            except ImportError:
+                pass
+
         # 6. Refresh status.md and persist cursor + audit record.
         if not dry_run:
             cursor["last_run_at"] = _now_iso(ts)
@@ -368,7 +377,7 @@ def _drain_pending_passes(ts: float, *, dry_run: bool = False) -> list[str]:
         msg_path = Path(str(ticket["msg"])) if ticket.get("msg") else (topics.folder() / f"{tid}.msg")
         if not msg_path.is_file():
             continue
-        line = f"[roomdeck->conductor] PASS {tid} read {msg_path}"
+        line = topics.format_pass_line(ticket, msg_path, sender="roomdeck")
         if dry_run:
             delivered.append(tid)
         elif deliver_to_room(room.CONDUCTOR, line):
