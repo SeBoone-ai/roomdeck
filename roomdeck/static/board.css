@@ -258,6 +258,7 @@ html, body {
 
 .tb-schedule-inner {
   position: relative;
+  width: max-content;
   min-width: 100%;
 }
 

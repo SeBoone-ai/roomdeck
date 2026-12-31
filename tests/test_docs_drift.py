@@ -8,6 +8,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+RELEASE_VERSION = "v0.7.0"
 DOC_FILES = (
     "README.md",
     "AGENTS.md",
@@ -15,9 +16,20 @@ DOC_FILES = (
     "docs/foundry.md",
     "docs/taskboard.md",
     "docs/agent-usage-guide.md",
+    "docs/theme-credits.md",
 )
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 STALE_DEFAULT_RE = re.compile(r"OFF by default\*?\*? for both fresh installs and upgrades", re.IGNORECASE)
+STALE_FOUNDRY_NOTE_RE = re.compile(r"Not included in v0\.6\.0", re.IGNORECASE)
+THEME_COUNT_RE = re.compile(r"\b(\d+) built-in 3-tier color themes\b")
+
+
+def _catalog_theme_count(root: pathlib.Path = ROOT) -> int:
+    text = (root / "roomdeck/static/themes.js").read_text(encoding="utf-8")
+    m = re.search(r"const CATALOG = \{(.*?)\n  \};\s*\n\s*/\* Preserved", text, re.S)
+    if not m:
+        raise AssertionError("CATALOG block not found in themes.js")
+    return len(re.findall(r"^    (?:'[^']+'|[a-z0-9-]+): \{\s*$", m.group(1), re.M))
 
 
 def _install_skills(root: pathlib.Path = ROOT) -> tuple[str, ...]:
@@ -67,6 +79,23 @@ def check_docs_drift(root: pathlib.Path = ROOT) -> list[str]:
         text = (root / rel).read_text(encoding="utf-8")
         if STALE_DEFAULT_RE.search(text):
             errors.append(f"{rel} has stale 'OFF by default for both fresh installs and upgrades' wording")
+
+    # 4b. Download lines referencing releases/latest must match RELEASE_VERSION.
+    for lineno, line in enumerate(readme.splitlines(), 1):
+        if "releases/latest" in line and RELEASE_VERSION not in line:
+            errors.append(f"README.md:{lineno} download line does not name {RELEASE_VERSION}")
+
+    # 4c. Theme count in README.md must match themes.js CATALOG.
+    theme_count = _catalog_theme_count(root)
+    match = THEME_COUNT_RE.search(readme)
+    if not match:
+        errors.append("README.md missing '<N> built-in 3-tier color themes' line")
+    elif int(match.group(1)) != theme_count:
+        errors.append(f"README.md lists {match.group(1)} themes, but themes.js has {theme_count}")
+
+    # 4d. Stale v0.6.0 Foundry concept-demo disclaimer must be gone.
+    if STALE_FOUNDRY_NOTE_RE.search(readme):
+        errors.append("README.md still contains stale 'Not included in v0.6.0' text")
 
     # 5. Internal relative markdown links must resolve to existing files in the repo.
     for rel in DOC_FILES:

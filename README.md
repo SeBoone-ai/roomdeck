@@ -2,7 +2,7 @@
 
 AIに頼んだ仕事を一覧にして、返事を待っている仕事から答えられます。
 
-**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[最新リリース ZIP (v0.6.0)](https://github.com/SeBoone-ai/roomdeck/releases/latest)** · **[自分のPCで使う](#自分のpcで使う)**
+**[インストールせずに試す（HTMLをダウンロード）](https://github.com/SeBoone-ai/roomdeck/raw/refs/heads/main/roomdeck/static/try.html)** · **[最新リリース ZIP (v0.7.0)](https://github.com/SeBoone-ai/roomdeck/releases/latest)** · **[自分のPCで使う](#自分のpcで使う)**
 リリース ZIP を使う場合は、展開したフォルダの `roomdeck/static/try.html` を開いてもお試しいただけます。読書会の案内の返事を選ぶと、案内文が変わります。ログイン・AI利用料は不要です。日本語と英語を切り替えられます。
 
 ## 自分のPCで使う
@@ -13,11 +13,11 @@ PCのファイルを操作できるAIに、この一行を送ってください�
 https://github.com/SeBoone-ai/roomdeck 使えるようにして
 ```
 
-Git を使わずに始めたい場合は、[最新のリリース ZIP（v0.6.0）](https://github.com/SeBoone-ai/roomdeck/releases/latest) をダウンロードして展開したフォルダをそのAIで開いてから、同じ依頼を送ることもできます。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
+Git を使わずに始めたい場合は、[最新のリリース ZIP（v0.7.0）](https://github.com/SeBoone-ai/roomdeck/releases/latest) をダウンロードして展開したフォルダをそのAIで開いてから、同じ依頼を送ることもできます。ブラウザのチャットだけ使っている方は、操作例の「自分のPCで使う」でご自身のOSを選んでください。
 
 初回の「AIに頼む」画面には、インストール済みのAIが表示されます。初めての依頼を書いて送り、開いた端末でサインインとフォルダ承認を済ませ、AIの入力欄が出たら「依頼文を貼る」を押し、内容を確認して Enter で送ります。端末上部の「依頼一覧」で戻れます。サインインや作業フォルダの確認を求められたら、ご本人がその画面で進めてください。AI未導入の場合は「使うAIを設定する」から始めます。同じPCでの利用にTailscaleは不要です。実際の依頼を送ると、選んだAIがその提供元に接続し、契約条件が適用されます。
 
-In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`, or download the latest release ZIP (`v0.6.0`) from [Releases](https://github.com/SeBoone-ai/roomdeck/releases/latest) and pass the extracted folder to your agent. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
+In English: open the downloadable demo, then select **Use on my computer**. If you already use an agent that can operate your PC, ask it: `https://github.com/SeBoone-ai/roomdeck Set it up for me`, or download the latest release ZIP (`v0.7.0`) from [Releases](https://github.com/SeBoone-ai/roomdeck/releases/latest) and pass the extracted folder to your agent. [Agent setup guide](AGENTS.md#set-up-roomdeck-for-a-user)
 
 ## Launch from source / 手動で起動する場合
 
@@ -46,9 +46,10 @@ Each new task starts in a separate directory under the state directory’s `work
 
 ### Verification scope
 
-RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. Desktop and 360px/390px checks exercise the task list, terminal, and optional TaskBoard (`/board`). The **Codex submit pause** (`paste_settle_s=0.15`, `enter_pause_s=0.25`) is verified on a live Codex CLI TUI (`codex-cli 0.178.0`, single-line and multiline submit) on `v0.6.0`. The following remain **unverified** in a live environment:
+RoomDeck is checked on Linux using tmux, Chromium and local stand-in clients. For `v0.7.0`, desktop (1440px, 1024px) and mobile (390px) checks exercise the Deck, TaskBoard schedule timeline and side view (`/board`), Foundry Live/Kanban and side view (`/foundry`), and the 20 themes with effects. The **Codex submit pause** (`paste_settle_s=0.15`, `enter_pause_s=0.25`) is verified on a live Codex CLI TUI (`codex-cli 0.178.0`, single-line and multiline submit) on `v0.6.0`. The following remain **unverified** in a live environment:
 
 - **macOS live run** (native macOS Terminal → Safari has not been verified; testing has been performed on Linux/WSL2 only).
+- **Real phone browser** (mobile layout is checked in desktop Chromium at 390px viewport width only).
 - Windows 11 PowerShell → WSL2 → Windows browser end-to-end provider sign-in, approvals, and actual provider answers require separate manual verification.
 
 ### Supported Agent CLIs & Official Docs
@@ -72,8 +73,8 @@ A **fresh install** via `sh launch.sh` (Windows: `.\launch.ps1`) writes `~/.conf
 
 With `rooms.clients`, map a room type to its executable and arguments. The new-room menu lists commands found on the server's PATH and the local shell. With `commands`, set shortcut buttons (`id`, `label`, `text`).
 
-- **Bundled TaskBoard (ON on fresh launcher install; OFF when key is missing)**: Enabled automatically on fresh `sh launch.sh` installs, or manually via `"taskboard": {"enabled": true}` in `~/.config/roomdeck/config.json`. When enabled, `/board` and `bin/roomdeck-board` provide a local SQLite task board (`WAL` mode, `0700`/`0600` permissions, optimistic locking, strict CSP). While disabled, `/board` and `/api/board/*` return `404` and no database is created. See the [Bundled TaskBoard Guide](docs/taskboard.md).
-- **Foundry overview (ON on fresh launcher install; OFF when key is missing)**: Enabled automatically on fresh `sh launch.sh` installs, or manually via `"foundry": {"enabled": true}` in `~/.config/roomdeck/config.json`. When enabled, `/foundry` shows a read-only HTML/SVG map of live rooms (`You -> Conductor -> Projects -> Rooms`) with project room cards, states, paused counts, and deep links back to Deck and TaskBoard. While disabled, `/foundry` and `/api/foundry` return `404`. See the [Foundry Guide](docs/foundry.md).
+- **Bundled TaskBoard (ON on fresh launcher install; OFF when key is missing)**: Enabled automatically on fresh `sh launch.sh` installs, or manually via `"taskboard": {"enabled": true}` in `~/.config/roomdeck/config.json`. When enabled, `/board` and `bin/roomdeck-board` provide a local SQLite task board (`WAL` mode, `0700`/`0600` permissions, optimistic locking, strict CSP) with a schedule timeline (`Day` / `Week`, zoom, due dates, `after` dependency arrows) and a right side view (**Details** and **Room** tabs). While disabled, `/board` and `/api/board/*` return `404` and no database is created. See the [Bundled TaskBoard Guide](docs/taskboard.md).
+- **Foundry overview (ON on fresh launcher install; OFF when key is missing)**: Enabled automatically on fresh `sh launch.sh` installs, or manually via `"foundry": {"enabled": true}` in `~/.config/roomdeck/config.json`. When enabled, `/foundry` shows **Live** workflow bands (`Projects | Waiting | Plan | Build | Review | Done`) and a 5-column **Kanban** board (`Open | Doing | Waiting | Needs you | Done`), with a right side view to inspect details, view a live room, or answer **Remind** cards via same-origin `ref`-guarded embeds. While disabled, `/foundry` and `/api/foundry` return `404`. See the [Foundry Guide](docs/foundry.md).
 - **Project Rooms (ON on fresh launcher install; OFF when key is missing)**: Enabled when both `taskboard.enabled` and `project_rooms.enabled` are `true`. Gives each TaskBoard project a lasting `pj-...` room managed via `bin/roomdeck-project`. See the [Conductor Mode Setup Guide](docs/conductor-mode.md).
 - **Usage/Quota widget**: Read `usage_file` (default `~/.local/state/roomdeck/agent-status.json`) or an explicitly configured local `usage_url`. For example:
 
@@ -89,24 +90,24 @@ The platform entry points share the same Python installer. Updates replace progr
 
 ![RoomDeck screenshot](docs/screenshot.png)
 
-![Foundry animated Canvas concept demo](docs/foundry-demo.gif)
+![Foundry Live and Kanban demo](docs/foundry-demo.gif)
 
-*Concept demo (dummy data): animated Canvas Foundry workflow (`Plan -> Build -> Review -> Done`). **Not included in v0.6.0** — v0.6.0 ships the read-only HTML/SVG `/foundry` map instead. / 動作イメージ（ダミーデータ）: v0.6.0 に含まれるのは読み取り専用の HTML/SVG 版 `/foundry` であり、このアニメーション版ではありません。*
+*Captured from the real v0.7.0 `/foundry` page using synthetic demo data (isolated state and rooms). / v0.7.0 の実際の `/foundry` 画面をダミーデータで撮影したものです。*
 
 - **Zero external dependencies**: Python 3 standard library + Vanilla HTML/JS/CSS + `tmux` only. No `npm`, no `pip`, no `ttyd`.
 - **Chat-first UI with 3 CLI parsers**: Log- and hook-driven chat stream for `Claude Code`, `Codex CLI`, and `Antigravity CLI`, with a per-room and global **Deck / Terminal** toggle (terminal kept for troubleshooting), comfortable prose typography (`1.75` line-height and `5px` list spacing), animated active thinking indicator, one-click question/approval/cancel buttons (including TUI `PreToolUse` / Codex confirmation detection), permission mode selection on new rooms, and a side-by-side sanitized Markdown/HTML viewer.
 - **Safer approval dialogs**: Approval prompts render full `<pre>` command previews, verify the command server-side before approving (`verify_dialog_command`), and enforce a 500ms misclick guard on approval buttons.
 - **Refreshed left menu & Remind queue**: Full-width 2-tab sidebar (**Rooms** and **Remind**), compact single-line room rows, collapsible work rooms under `conductor` that still keep working, waiting, open, failed, and crashed rooms visible when folded, a collapsible Usage panel (hides both body and resizer when folded), a single-row `#task-guide` bar when launching from Tasks, a confirmation dialog before starting closed rooms or dismissing all proposals, a compact 4-column usage panel, and **Remind** sections that keep informational **Notices** (no Yes/No answer required) separate from reply-needed asks and next-step proposals, plus a toggleable history of the latest 10 dismissed notices (`seen-notices.json`).
-- **Bundled TaskBoard (`taskboard.enabled`; ON on fresh launcher install, OFF when key is missing)**: Lightweight local SQLite task board (`WAL` mode, `PRAGMA user_version`, `0700`/`0600` permissions) exposed at `/board` and `/api/board/*` with the `bin/roomdeck-board` CLI. Computes row states live from task fields, linked rooms, and open Remind asks. See [docs/taskboard.md](docs/taskboard.md).
+- **Bundled TaskBoard (`taskboard.enabled`; ON on fresh launcher install, OFF when key is missing)**: Lightweight local SQLite task board (`WAL` mode, `PRAGMA user_version = 1` with additive `task_dates` side table for v0.6.0 rollback safety, `0700`/`0600` permissions) exposed at `/board` and `/api/board/*` with the `bin/roomdeck-board` CLI. Displays a schedule timeline with due dates, `after` arrows, pinned **Needs you** rows, and a right side view (**Details** and **Room** tabs). See [docs/taskboard.md](docs/taskboard.md).
 - **Talk / Conductor / Project Room / Worker split & stack modes**: Fresh `sh launch.sh` (`.\launch.ps1`) installs default to `stack.mode: "full"`, splitting into `main` (Talk), `conductor` (`roomdeck-topics`), lasting `pj-...` Project Rooms (`roomdeck-project`), and `room-N` workers with a unified **Remind** tab (`roomdeck-ask`), **Foundry** (`/foundry`), and `status.md` card. Use `sh launch.sh --simple` (`.\launch.ps1 -Simple`) for single-room mode, `sh launch.sh --full` (`.\launch.ps1 -Full`) to upgrade an existing config safely (preserving explicit `false` values), or `sh launch.sh --conductor` (`.\launch.ps1 -Conductor`) to open the `main`/`conductor` pair without modifying `config.json`. Upgrades and direct server runs keep missing-key conductor automation (`conductor.auto_step`, `conductor.notice_window_seconds`, `conductor.idle_handover_close`) **OFF** until enabled; once enabled, the RoomDeck server runs the maintenance loop every 15 seconds. See the [Conductor Mode Setup Guide](docs/conductor-mode.md).
 - **Bundled non-destructive skills & any-cwd wrappers**: `install.py` wires `skills/roomdeck-{talk,conductor,project,worker}/SKILL.md` into `~/.agents/skills/` (and `~/.claude/skills/` if present) without overwriting user-edited files (unmodified previously shipped copies refresh on upgrade), and packages `bin/roomdeck-{topics,room,ask,board,project,conductor-step}` so skills work from any project or worktree directory.
 - **Built for AI-assisted workflows**:
-  - Multi-pane split layout + single-pane mobile mode (`?mobile=1`, with an arrow/`Esc`/`Enter` keypad toggle in the bottom toolbar and a selectable **Menu** pane in the room dropdown) + single-pane embed mode (`?embed=1&room=<name>`).
+  - Multi-pane split layout + single-pane mobile mode (`?mobile=1`, with an arrow/`Esc`/`Enter` keypad toggle in the bottom toolbar and a selectable **Menu** pane in the room dropdown) + embed modes (`?embed=1&room=<name>`, `?embed=room&room=<name>&ref=<ref>`, and `?embed=remind`).
   - Native browser scrollback & text selection with auto-copy (`✂` toast), narrow-pane line-wrap joining, and width-independent wrapped URL linking/copying (OSC 8, ANSI underline, and heuristic continuation).
   - Clickable approval & choice menus (`yes`/`no`/`1–5` toolbar + direct click on terminal choices) and an optional Web Audio attention chime (`🔔`/`🔕` toggle) when any room requests approval or the `main` room finishes a turn.
   - Auto-folding of internal agent messages and tool logs, plus user prompt highlighting.
   - Drag-and-drop or paste images and files (documents, code, logs, archives) directly into the active chat or terminal session.
-  - 8 built-in 3-tier color themes (`Cursor Dark` default, `VS Code Dark`, `Slate Navy`, `Tokyo Night`, `Catppuccin Mocha`, `Nord`, `VS Code Light`, `Warm Paper`; legacy `black`/`solarized` preferences resolve automatically).
+  - 20 built-in 3-tier color themes in 3 groups (**Dark** 8, **Light** 6, **Wa-Modern** 6; `Cursor Dark` default) shared across Deck, TaskBoard, and Foundry, with subtle per-theme effects and optional sound via `theme-fx.js` (respects `prefers-reduced-motion` and the sound toggle; legacy `vscode-dark`, `black`, and `solarized` preferences stay supported). See [docs/theme-credits.md](docs/theme-credits.md).
 
 > **日本語概要**: Python 3 標準ライブラリ＋素の HTML/JS/CSS＋`tmux` だけで動く、複数 AI CLI 並列運用向けの軽量 Web デッキです。操作例を試してから、セットアップの依頼文を手元のAIに渡せます。任意の同梱 TaskBoard（`taskboard.enabled`、デフォルト OFF）も利用できます。
 
@@ -169,7 +170,9 @@ Configure this only when the user requests another device. The examples use the 
 ## URL Modes
 
 - `/?mobile=1` — Single-pane mobile layout with touch-friendly controls.
-- `/?embed=1&room=<name>` — Single-pane embed layout (sidebar hidden) focused on a specific tmux session (`<name>` must match `^[A-Za-z0-9_.-]{1,64}$`).
+- `/?embed=1&room=<name>` — Sets the `embed-mode` class on the page focused on a specific tmux session (`<name>` must match `^[A-Za-z0-9_.-]{1,64}$`). It does not hide the sidebar; use `embed=room` for the frameless side-view embed.
+- `/?embed=room&room=<name>&ref=<ref>` — Same-origin side-view embed for one life of a room (`ref` must match the live 12-hex room life ID; otherwise shows "This room was closed").
+- `/?embed=remind` — Same-origin side-view embed showing the **Remind** queue (optionally filtered by `ask=<id>` or `room=<name>&ref=<ref>&action=<key>`).
 - `/?w=<slot>` — Independent window layout slot in `localStorage`.
 - `/board` — Bundled TaskBoard (ON on fresh launcher install; OFF when `taskboard.enabled` is missing/false; returns `404` when disabled).
 - `/foundry` — Read-only Foundry overview (ON on fresh launcher install; OFF when `foundry.enabled` is missing/false; returns `404` when disabled).
