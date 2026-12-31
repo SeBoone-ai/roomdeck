@@ -395,9 +395,14 @@ def route(key, output, owner, after=None, **meta):
         prev = jobs.get(key)
         if isinstance(prev, dict) and prev.get("handover_path"):
             entry["prior_handover_path"] = prev["handover_path"]
-        for carry_key in ("board_task", "project", "ticket"):
+        for carry_key in ("board_task", "project", "ticket", "lane"):
             if isinstance(prev, dict) and prev.get(carry_key) and meta.get(carry_key) is None:
                 entry[carry_key] = prev[carry_key]
+        if meta.get("lane") is not None:
+            lane_val = str(meta["lane"]).strip().lower()
+            if lane_val not in ("plan", "build", "review"):
+                raise ValueError(f"invalid lane: {meta['lane']}")
+            meta["lane"] = lane_val
         for mk, mv in meta.items():
             if mv is not None:
                 entry[mk] = mv
@@ -776,6 +781,7 @@ def main(argv=None):
     route_cmd.add_argument("--board-task")
     route_cmd.add_argument("--project")
     route_cmd.add_argument("--ticket")
+    route_cmd.add_argument("--lane", choices=("plan", "build", "review"))
 
     release_cmd = sub.add_parser("release")
     release_cmd.add_argument("room")
@@ -826,6 +832,7 @@ def main(argv=None):
             board_task=args.board_task,
             project=args.project,
             ticket=args.ticket,
+            lane=args.lane,
         ))
     elif args.cmd == "release":
         release(args.room, args.key)

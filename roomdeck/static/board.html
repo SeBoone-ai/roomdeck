@@ -4,23 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TaskBoard · RoomDeck</title>
-<link rel="stylesheet" href="static/room-shared.css?v=3">
-<link rel="stylesheet" href="static/board.css?v=1">
+<link rel="stylesheet" href="static/room-shared.css?v=4">
+<link rel="stylesheet" href="static/board.css?v=2">
 </head>
 <body>
 <header class="tb-header">
   <div class="tb-brand">
     <a class="tb-back" href="./" aria-label="Back to RoomDeck">← Deck</a>
     <h1>TaskBoard</h1>
+    <nav class="tb-views" role="tablist" aria-label="TaskBoard views">
+      <button type="button" role="tab" id="tb-view-btn-schedule" class="tb-view-btn" aria-selected="true" data-view="schedule">Schedule</button>
+      <button type="button" role="tab" id="tb-view-btn-metrics" class="tb-view-btn" aria-selected="false" data-view="metrics">Metrics</button>
+      <button type="button" role="tab" id="tb-view-btn-artifacts" class="tb-view-btn" aria-selected="false" data-view="artifacts">Artifacts</button>
+    </nav>
+    <a class="tb-back tb-nav-link" href="foundry" aria-label="Foundry">Foundry</a>
   </div>
   <div class="tb-controls">
     <select id="tb-project-filter" aria-label="Filter by project">
       <option value="">All projects</option>
     </select>
+    <div class="tb-seg" role="group" aria-label="Scale">
+      <button type="button" id="tb-scale-day" class="tb-seg-btn" aria-pressed="false">Day</button>
+      <button type="button" id="tb-scale-week" class="tb-seg-btn" aria-pressed="true">Week</button>
+    </div>
+    <div class="tb-zoom" role="group" aria-label="Zoom">
+      <button type="button" id="tb-zoom-out" class="tb-btn tb-btn-sm" aria-label="Zoom out">-</button>
+      <span id="tb-zoom-val" class="tb-zoom-val">100%</span>
+      <button type="button" id="tb-zoom-in" class="tb-btn tb-btn-sm" aria-label="Zoom in">+</button>
+    </div>
+    <button type="button" id="tb-today-btn" class="tb-btn tb-btn-sm">Today</button>
     <label class="tb-toggle">
       <input type="checkbox" id="tb-show-done">
       <span>Show done</span>
     </label>
+    <select id="tb-theme-select" aria-label="Theme"></select>
     <button type="button" id="tb-new-project-btn" class="tb-btn">+ Project</button>
     <button type="button" id="tb-new-task-btn" class="tb-btn primary">+ Task</button>
   </div>
@@ -28,15 +45,50 @@
 
 <div id="tb-error" class="tb-error" hidden></div>
 
-<main class="tb-layout">
-  <section class="tb-list-col" aria-label="Tasks">
-    <div id="tb-summary" class="tb-summary"></div>
-    <div id="tb-task-list" class="tb-task-list"></div>
+<main class="tb-shell" id="tb-shell">
+  <section class="tb-main" id="tb-view-schedule" aria-label="Schedule">
+    <div class="tb-top-strip">
+      <div id="tb-summary" class="tb-summary"></div>
+      <div id="tb-needs-pin" class="tb-needs-pin" hidden></div>
+    </div>
+    <div id="tb-schedule-scroll" class="tb-schedule-scroll">
+      <div id="tb-schedule-inner" class="tb-schedule-inner">
+        <div class="tb-thead" id="tb-thead">
+          <div class="tb-thead-tree" id="tb-thead-tree">
+            <span>Task</span>
+            <div class="tb-tree-resizer" id="tb-tree-resizer" aria-hidden="true"></div>
+          </div>
+          <div class="tb-thead-time" id="tb-thead-time"></div>
+        </div>
+        <div class="tb-tbody" id="tb-tbody">
+          <svg class="tb-arrows" id="tb-arrows" width="0" height="0" aria-hidden="true"></svg>
+          <div id="tb-rows" class="tb-rows"></div>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <aside id="tb-detail" class="tb-detail-col" aria-label="Task details">
-    <div id="tb-detail-empty" class="tb-empty">Select a task to view or edit details.</div>
-    <div id="tb-detail-body" hidden></div>
+  <section class="tb-panel-view" id="tb-view-metrics" aria-label="Metrics" hidden></section>
+  <section class="tb-panel-view" id="tb-view-artifacts" aria-label="Artifacts" hidden></section>
+
+  <aside id="tb-side" class="tb-side" aria-label="Task details" hidden>
+    <div class="tb-side-resizer" id="tb-side-resizer" aria-hidden="true"></div>
+    <div class="tb-side-head">
+      <div class="tb-side-tabs" role="tablist">
+        <button type="button" role="tab" id="tb-tab-details" class="tb-side-tab" aria-selected="true">Details</button>
+        <button type="button" role="tab" id="tb-tab-room" class="tb-side-tab" aria-selected="false">Room</button>
+      </div>
+      <button type="button" id="tb-side-close" class="tb-btn tb-btn-sm" aria-label="Close panel">×</button>
+    </div>
+    <div id="tb-pane-details" class="tb-side-pane">
+      <div id="tb-detail-empty" class="tb-empty">Select a task to view or edit details.</div>
+      <div id="tb-detail-body" hidden></div>
+    </div>
+    <div id="tb-pane-room" class="tb-side-pane tb-side-pane-room" hidden>
+      <div id="tb-room-chips" class="tb-room-chips"></div>
+      <div id="tb-room-empty" class="tb-empty" hidden>No live room linked to this task.</div>
+      <div id="tb-room-host" class="tb-room-host"></div>
+    </div>
   </aside>
 </main>
 
@@ -46,6 +98,7 @@
     <label>Title <input id="tf-title" required maxlength="200" placeholder="Short action title"></label>
     <label>Project <select id="tf-project"></select></label>
     <label>Parent task <select id="tf-parent"></select></label>
+    <label>Due date (optional) <input id="tf-due" type="date"></label>
     <label>Directory (optional) <input id="tf-dir" placeholder="/path/to/repo"></label>
     <label>Link (http/https, optional) <input id="tf-link" type="url" placeholder="https://example.com"></label>
     <label>Done criteria <input id="tf-criteria" placeholder="Observable pass condition"></label>
@@ -70,6 +123,9 @@
   </form>
 </dialog>
 
-<script src="static/board.js?v=1"></script>
+<script src="static/themes.js?v=4"></script>
+<script src="static/theme-fx.js?v=1"></script>
+<script src="static/display.js?v=2"></script>
+<script src="static/board.js?v=2"></script>
 </body>
 </html>

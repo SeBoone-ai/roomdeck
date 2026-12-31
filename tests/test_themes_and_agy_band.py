@@ -19,6 +19,7 @@ def run_node(script: str) -> None:
 class ThemesAndAgyBandTests(unittest.TestCase):
     def test_themes_palette_and_light_vars(self):
         themes_js = str(STATIC_DIR / "themes.js")
+        fx_js = str(STATIC_DIR / "theme-fx.js")
         run_node(f"""
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -32,38 +33,105 @@ const docEl = {{
     removeProperty(k) {{ props.delete(k); }},
   }},
 }};
+function makeEl(tag) {{
+  return {{
+    tagName: tag.toUpperCase(),
+    label: '',
+    value: '',
+    textContent: '',
+    children: [],
+    style: {{ cssText: '' }},
+    attrs: {{}},
+    setAttribute(k, v) {{ this.attrs[k] = v; }},
+    append(...cs) {{ this.children.push(...cs); }},
+    replaceChildren(...cs) {{ this.children = [...cs]; }},
+    animate() {{ return {{}}; }},
+    remove() {{}},
+  }};
+}}
+let reducedMotion = false;
+const storage = new Map();
 const ctx = vm.createContext({{
-  document: {{ documentElement: docEl }},
-  localStorage: {{ getItem: () => null, setItem: () => {{}} }},
+  document: {{
+    documentElement: docEl,
+    createElement: makeEl,
+  }},
+  localStorage: {{
+    getItem: k => (storage.has(k) ? storage.get(k) : null),
+    setItem: (k, v) => storage.set(k, String(v)),
+  }},
+  matchMedia: () => ({{ matches: reducedMotion }}),
   addEventListener: () => {{}},
+  setTimeout: (fn) => {{ fn(); return 1; }},
+  Date,
+  Math,
 }});
 vm.runInContext(fs.readFileSync({themes_js!r}, 'utf8'), ctx);
-const t = vm.runInContext('({{ THEMES, LEGACY_THEMES, resolveThemeName, applyTheme }})', ctx);
+vm.runInContext(fs.readFileSync({fx_js!r}, 'utf8'), ctx);
+const t = vm.runInContext('({{ THEMES, LEGACY_THEMES, RoomThemes, RoomFx, resolveThemeName, applyTheme }})', ctx);
 
-const expected = ['cursor-dark', 'vscode-dark', 'navy', 'tokyo', 'mocha', 'nord', 'light', 'paper'];
+const expected = [
+  'cursor-dark', 'tokyo', 'dracula', 'navy', 'one-dark-pro', 'nord', 'mocha', 'everforest',
+  'light', 'catppuccin-latte', 'github-light', 'vercel-light', 'solarized-light', 'paper',
+  'kanagawa', 'matcha', 'sakura', 'kissaten', 'kawaii', 'dopagaki',
+];
 assert.deepEqual(Object.keys(t.THEMES), expected);
+assert.equal(Object.keys(t.RoomThemes.CATALOG).length, 20);
+assert.deepEqual([...t.RoomThemes.GROUPS], ['Dark', 'Light', 'Wa-Modern']);
+
 for (const k of expected) {{
   const th = t.THEMES[k];
   assert.equal(th.palette.length, 16, `${{k}} palette length`);
   for (const field of ['surfaceSide', 'surfacePane', 'surfaceElevated', 'surfaceCode', 'frame', 'line', 'borderSubtle', 'mutedFg', 'codeFg', 'bubbleUser', 'accent', 'accentFg', 'ok', 'warn', 'danger', 'dangerFg', 'approval']) {{
     assert.ok(th[field], `${{k}}.${{field}} missing`);
   }}
+  const pv = t.RoomThemes.pageVars(k);
+  assert.ok(pv['--bg'] && pv['--lane-build'] && pv['--pill-done'], `${{k}} pageVars`);
 }}
 
 assert.equal(t.resolveThemeName(null), 'cursor-dark');
 assert.equal(t.resolveThemeName('black'), 'cursor-dark');
 assert.equal(t.resolveThemeName('solarized'), 'navy');
 assert.equal(t.resolveThemeName('vscode-dark'), 'vscode-dark');
+assert.equal(t.resolveThemeName('constructor'), 'cursor-dark');
+assert.equal(t.resolveThemeName('__proto__'), 'cursor-dark');
+assert.equal(t.resolveThemeName('not-a-theme'), 'cursor-dark');
 
-const paper = t.THEMES.paper;
-assert.equal(paper.colorScheme, 'light');
+// Contrast check >= 4.5 for fg/bg and muted/bg on all 20 themes
+function lum(hex) {{
+  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}}
+function contrast(a, b) {{
+  const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (l1 + 0.05) / (l2 + 0.05);
+}}
+for (const [id, entry] of Object.entries(t.RoomThemes.CATALOG)) {{
+  assert.ok(contrast(entry.core.fg, entry.core.bg) >= 4.5, `${{id}} fg/bg contrast`);
+  assert.ok(contrast(entry.core.muted, entry.core.bg) >= 4.5, `${{id}} muted/bg contrast`);
+  assert.ok(contrast(entry.core.ok, entry.core.bg) >= 4.5, `${{id}} ok/bg contrast`);
+  assert.ok(contrast(entry.core.danger, entry.core.bg) >= 4.5, `${{id}} danger/bg contrast`);
+}}
+
+// fillSelect shows 20 in 3 groups by default, and includes vscode-dark only when stored
+const sel1 = makeEl('select');
+t.RoomThemes.fillSelect(sel1, 'cursor-dark');
+assert.equal(sel1.children.length, 3);
+assert.equal(sel1.children.reduce((n, g) => n + g.children.length, 0), 20);
+const sel2 = makeEl('select');
+t.RoomThemes.fillSelect(sel2, 'vscode-dark');
+assert.equal(sel2.children.length, 4);
+assert.equal(sel2.value, 'vscode-dark');
+
+assert.equal(t.THEMES.paper.colorScheme, 'light');
 assert.equal(t.THEMES.light.colorScheme, 'light');
 
 t.applyTheme('paper');
 assert.equal(docEl.style.colorScheme, 'light');
 assert.equal(props.get('--bg'), '#faf6ee');
 assert.equal(props.get('--surface-side-x'), '#efe9dd');
-assert.equal(props.get('--c8bg'), '#e6dccb');
+assert.equal(props.get('--c8bg'), '#e7e3db');
 assert.equal(props.get('--c15'), '#14110e');
 
 t.applyTheme('cursor-dark');
@@ -78,6 +146,28 @@ assert.equal(props.has('--c8bg'), false);
 t.applyTheme('black');
 assert.equal(props.get('--bg'), '#1a1a1a');
 assert.equal(props.get('--surface-side-x'), '#141414');
+
+// RoomFx checks
+assert.equal(t.RoomFx.profile('cursor-dark'), 'calm');
+assert.equal(t.RoomFx.profile('kanagawa'), 'wa');
+assert.equal(t.RoomFx.profile('kawaii'), 'kawaii');
+assert.equal(t.RoomFx.profile('dopagaki'), 'dopagaki');
+assert.equal(t.RoomFx.profile('constructor'), 'calm');
+
+const host = makeEl('div');
+reducedMotion = true;
+assert.equal(t.RoomFx.burst('dopagaki', 'done', host, 10, 10), null);
+assert.equal(t.RoomFx.shake('dopagaki', host), false);
+assert.equal(t.RoomFx.press('kawaii', host), false);
+
+reducedMotion = false;
+for (let i = 0; i < 10; i++) {{
+  t.RoomFx.burst('dopagaki', 'done', host, 10, 10);
+}}
+assert.equal(t.RoomFx.state().bits, 0);
+storage.set('sound', 'false');
+assert.equal(t.RoomFx.play('dopagaki', 'done', {{ currentTime: 0 }}), false);
+assert.equal(t.RoomFx.safe(() => {{ throw new Error('boom'); }}), null);
 """)
 
     def run_pane_test(self, script):

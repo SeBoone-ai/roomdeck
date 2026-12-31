@@ -117,7 +117,8 @@ class FoundryUnitTests(unittest.TestCase):
             }
         ]
         payload = foundry.build_payload(rows, asks, {"status": "off", "projects": [], "tasks": []}, {}, now=now)
-        self.assertEqual(set(payload.keys()), {"at", "taskboard", "you", "conductor", "projects", "projectRooms", "rooms", "reminds"})
+        self.assertEqual(set(payload.keys()), {"at", "taskboard", "you", "conductor", "projects", "projectRooms", "rooms", "reminds", "flow"})
+        self.assertEqual(set(payload["flow"].keys()), {"nodes", "done", "cols", "more"})
         self.assertEqual(set(payload["you"].keys()), {"room", "running", "state", "ref"})
         self.assertEqual(set(payload["conductor"].keys()), {"shown", "running", "state", "ref"})
         self.assertEqual(len(payload["you"]["ref"]), 12)
@@ -247,7 +248,7 @@ class FoundryUnitTests(unittest.TestCase):
 
             missing = base / "nope" / "board.sqlite3"
             res_missing = board_reader.read_board(path=missing, enabled=True)
-            self.assertEqual(res_missing, {"status": "ok", "projects": [], "tasks": []})
+            self.assertEqual(res_missing, {"status": "ok", "projects": [], "tasks": [], "done": [], "done_counts": {}})
             self.assertFalse(missing.parent.exists())
 
             empty_file = base / "empty.sqlite3"

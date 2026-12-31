@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument("--dir", dest="work_dir", default="")
     p_add.add_argument("--link", dest="link_url", default="")
     p_add.add_argument("--room", dest="room_name", default="")
+    p_add.add_argument("--due", dest="due_date", default="")
 
     p_ls = sub.add_parser("list")
     p_ls.add_argument("--project", dest="project_id", default="")
@@ -58,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     p_upd.add_argument("--dir", dest="work_dir")
     p_upd.add_argument("--link", dest="link_url")
     p_upd.add_argument("--room", dest="room_name")
+    p_upd.add_argument("--due", dest="due_date")
     p_upd.add_argument("--expected-version", type=int)
 
     p_link = sub.add_parser("link")
@@ -95,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
                 work_dir=args.work_dir,
                 link_url=args.link_url,
                 room_name=args.room_name,
+                due_date=args.due_date,
             )
         elif args.cmd == "list":
             out = store.list_tasks(project_id=args.project_id or None, include_done=not args.open_only)
@@ -102,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             out = store.get_task(args.task_id)
         elif args.cmd == "update":
             fields = {}
-            for k in ("title", "body", "status", "priority", "waiting_on", "done_criteria", "remaining", "work_dir", "link_url", "room_name"):
+            for k in ("title", "body", "status", "priority", "waiting_on", "done_criteria", "remaining", "work_dir", "link_url", "room_name", "due_date"):
                 v = getattr(args, k)
                 if v is not None:
                     fields[k] = v

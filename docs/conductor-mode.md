@@ -47,7 +47,7 @@ Inside any room launched by RoomDeck, `roomdeck-topics`, `roomdeck-room`, `roomd
 | `roomdeck-topics direct-pass --why ... --ctx ... --out ... --done ...` | Hand off a task from `main` to `conductor` |
 | `roomdeck-topics overview [--json]` | Inspect active jobs, rooms, Remind items, and recent reports |
 | `roomdeck-topics accept <ticket-id>` | Accept an incoming `PASS` ticket in `conductor` |
-| `roomdeck-topics route <task-key> "<out>" <room-N> --label "<label>"` | Assign a task to a worker room |
+| `roomdeck-topics route <task-key> "<out>" <room-N> --label "<label>" [--lane plan\|build\|review]` | Assign a task to a worker room and optional Foundry Live lane |
 | `roomdeck-topics report <room-N> <ACK\|RPT\|RELEASE> <task-key> "<summary>"` | Send worker lifecycle reports (`--proposal-json` or `--no-proposal-reason` required on `done RPT`) |
 | `roomdeck-topics release <room-N> <task-key>` | Release a worker room after completion |
 | `roomdeck-topics card --auto` | Refresh `~/.local/state/roomdeck/status.md` |

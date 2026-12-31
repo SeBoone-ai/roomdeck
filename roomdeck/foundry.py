@@ -9,7 +9,7 @@ import hashlib
 import time
 from typing import Any
 
-from . import room
+from . import foundry_flow, room
 from .board import links as board_links
 
 _EXCLUDED_ROOM_CARDS = frozenset({"main", "conductor", "watch"})
@@ -32,6 +32,15 @@ def settings() -> dict[str, Any]:
 def is_enabled() -> bool:
     """OFF by default; only boolean true enables Foundry."""
     return settings().get("enabled") is True
+
+
+def _action_hash(act: Any) -> str:
+    if not isinstance(act, dict):
+        return ""
+    raw_id = str(act.get("id") or "").strip()
+    if not raw_id:
+        return ""
+    return hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:12]
 
 
 def _cut(value: Any, limit: int) -> str:
@@ -222,6 +231,7 @@ def build_payload(
                 {
                     "kind": "question",
                     "id": "",
+                    "action": _action_hash(act),
                     "text": _question_text(act),
                     "room": rname,
                     "ref": ref,
@@ -234,6 +244,7 @@ def build_payload(
                 {
                     "kind": "approval",
                     "id": "",
+                    "action": _action_hash(act),
                     "text": "Waiting for approval",
                     "room": rname,
                     "ref": ref,
@@ -368,6 +379,8 @@ def build_payload(
         )
     rooms_out.sort(key=_room_sort_key)
 
+    flow = foundry_flow.build_flow(live_rows, asks, board, jobs, room_links)
+
     return {
         "at": stamp,
         "taskboard": board_status,
@@ -377,4 +390,5 @@ def build_payload(
         "projectRooms": project_rooms_out,
         "rooms": rooms_out,
         "reminds": reminds,
+        "flow": flow,
     }

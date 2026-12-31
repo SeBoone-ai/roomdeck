@@ -46,7 +46,7 @@ When `[main->conductor] PASS <ticket-id> read <msg-path>` arrives:
    (`open` prints the allocated room name, e.g. `room-1`.)
 2. Record the routing assignment:
    ```bash
-   roomdeck-topics route <task-key> "<deliverable>" <room-N> --label "<short-label>"
+   roomdeck-topics route <task-key> "<deliverable>" <room-N> --label "<short-label>" [--lane plan|build|review]
    ```
 3. Send the dispatch line to the worker:
    ```bash

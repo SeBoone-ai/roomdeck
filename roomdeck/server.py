@@ -219,6 +219,47 @@ def split_lines(text):
     return lines
 
 
+REF_RE = re.compile(r"^[0-9a-f]{12}$")
+
+
+def action_key(action_id):
+    text = str(action_id or "").strip()
+    if not text:
+        return ""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def room_matches_ref(session, want_ref):
+    if not want_ref:
+        return True
+    if not REF_RE.fullmatch(want_ref):
+        return False
+    try:
+        for row in room.sessions():
+            if row.get("name") == session:
+                actual = row.get("ref") or room.room_ref(row.get("id") or "")
+                return bool(actual) and actual == want_ref
+    except (room.RoomError, OSError, subprocess.TimeoutExpired):
+        return False
+    return False
+
+
+def parse_stream_refs(raw_refs, single_ref, rooms):
+    out = {}
+    if raw_refs:
+        for pair in raw_refs.split(","):
+            if ":" not in pair:
+                continue
+            name, ref = pair.split(":", 1)
+            name = name.strip()
+            ref = ref.strip()
+            if name and ref:
+                out[name] = ref
+    elif single_ref and len(rooms) == 1:
+        out[rooms[0]] = single_ref.strip()
+    return out
+
+
 def snapshot(session):
     result = room.tmux(
         "display-message", "-p", "-t", f"={session}:", FACTS,
@@ -1122,13 +1163,14 @@ class Handler(BaseHTTPRequestHandler):
         query = self._query()
         try:
             if path == "/":
-                return self._send(200, (STATIC / "index.html").read_bytes(), STATIC_TYPES[".html"])
+                framable = query.get("embed") in {"room", "remind"}
+                return self._send(200, (STATIC / "index.html").read_bytes(), STATIC_TYPES[".html"], framable=framable)
             if path == "/board":
                 if not board_enabled():
                     return self._send(404, {"error": "not found"})
                 csp = (
                     "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    "img-src 'self' data:; connect-src 'self'; "
+                    "img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
                 )
                 return self._send(
@@ -1142,7 +1184,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "not found"})
                 csp = (
                     "default-src 'self'; script-src 'self'; style-src 'self'; "
-                    "img-src 'self' data:; connect-src 'self'; "
+                    "img-src 'self' data:; connect-src 'self'; frame-src 'self'; "
                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
                 )
                 return self._send(
@@ -1228,9 +1270,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._chat_stream(
                     chat.check_room(query.get("room", "")),
                     self.headers.get("Last-Event-ID") or query.get("last", ""),
+                    want_ref=query.get("ref", "").strip(),
                 )
             if path == "/api/history":
-                lines, hist_size = history_with_size(room.check_session(query.get("room")), query.get("lines", "500"))
+                session = room.check_session(query.get("room"))
+                want_ref = query.get("ref", "").strip()
+                if want_ref and not room_matches_ref(session, want_ref):
+                    return self._send(409, {"error": "room closed", "gone": True})
+                lines, hist_size = history_with_size(session, query.get("lines", "500"))
+                if want_ref and not room_matches_ref(session, want_ref):
+                    return self._send(409, {"error": "room closed", "gone": True})
                 return self._send(200, {"lines": lines, "histSize": hist_size})
             if path == "/api/load":
                 return self._send(200, machine_load())
@@ -1247,7 +1296,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("bad room list")
                 win = query.get("win", "")
                 win = win if WIN_RE.fullmatch(win) else uuid.uuid4().hex
-                return self._stream(rooms, win, set(query.get("claim", "").split(",")))
+                refs = parse_stream_refs(query.get("refs", ""), query.get("ref", ""), rooms)
+                return self._stream(rooms, win, set(query.get("claim", "").split(",")), refs=refs)
         except (room.RoomError, ValueError) as exc:
             return self._send(400, {"error": str(exc)})
         except RuntimeError as exc:
@@ -1313,11 +1363,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._open_file(body)
             session = room.check_session(body.get("room"))
             identity = body.get("id")
+            want_ref = str(body.get("ref") or "").strip()
+            is_embed = bool(body.get("embed")) or bool(want_ref)
             target = None
             if path in {"/api/keys", "/api/text", "/api/draft"}:
                 target = room.input_target(session, identity)
-            elif path in {"/api/submit", "/api/chat/respond"} and identity:
-                target = room.input_target(session, identity)
+            elif path in {"/api/submit", "/api/chat/respond"}:
+                if is_embed:
+                    if not identity:
+                        raise room.RoomError("room identity required", code=room.EXIT_REFUSED)
+                    target = room.input_target(session, identity)
+                elif identity:
+                    target = room.input_target(session, identity)
+            if want_ref and path in {"/api/keys", "/api/text", "/api/draft", "/api/submit", "/api/chat/respond"}:
+                if not target or room.room_ref(target.id) != want_ref:
+                    raise room.RoomError("room was closed", code=room.EXIT_REFUSED)
             if path == "/api/draft":
                 result = target.run("paste-buffer", "-p", "-d", "-b", "draft-" + identity, "-t", target.pane)
                 if result.returncode:
@@ -1435,13 +1495,16 @@ class Handler(BaseHTTPRequestHandler):
             "contextUsage": tail.context_usage,
         }
 
-    def _chat_stream(self, session, last_event_id):
+    def _chat_stream(self, session, last_event_id, *, want_ref=""):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         self.close_connection = True
+        if want_ref and not room_matches_ref(session, want_ref):
+            self._event({"room": session, "ref": want_ref}, "gone")
+            return
         resume = chat.parse_event_id(last_event_id)
         tail, unbound_sent, last_ping, next_bind = None, False, time.monotonic(), 0.0
         last_action_id = None
@@ -1449,10 +1512,16 @@ class Handler(BaseHTTPRequestHandler):
         synthetic_cursor = 0
         try:
             while not self._client_gone():
+                if want_ref and not room_matches_ref(session, want_ref):
+                    self._event({"room": session, "ref": want_ref}, "gone")
+                    return
                 now = time.monotonic()
                 if now >= next_bind:
                     next_bind = now + CHAT_BIND_SECONDS
                     info = chat.bind_info(session)
+                    if want_ref and not room_matches_ref(session, want_ref):
+                        self._event({"room": session, "ref": want_ref}, "gone")
+                        return
                     if info is None:
                         if tail is not None or not unbound_sent:
                             self._event({"room": session}, "unbound")
@@ -1467,22 +1536,31 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             fresh = chat.Tail(conv, cli=info["cli"], path=info["path"])
                             events = fresh.read(since)
+                        if want_ref and not room_matches_ref(session, want_ref):
+                            self._event({"room": session, "ref": want_ref}, "gone")
+                            return
                         if fresh is not None and events is not None:
                             tail, resume, unbound_sent = fresh, None, False
                             action = effective_action(session, {"log_mtime": fresh.path.stat().st_mtime if fresh.path.is_file() else None, "open_turn": fresh.open_turn, "pending_action": fresh.pending_action})
                             last_action_id = action.get("id") if action else None
                             meta = self._chat_meta(fresh)
                             last_meta = json.dumps(meta, sort_keys=True)
-                            self._event({"room": session, "conv": conv, "cli": fresh.cli, "openTurn": fresh.open_turn,
-                                         "pendingAction": action, "reset": since == 0, **meta}, "bound")
                             syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor, conv=conv)
                             base_events = events[-chat.BACKLOG:] if since == 0 else events
                             combined = chat.merge_events_chronologically(base_events, syn_events)[-chat.BACKLOG:] if since == 0 else (base_events + syn_events)
+                            if want_ref and not room_matches_ref(session, want_ref):
+                                self._event({"room": session, "ref": want_ref}, "gone")
+                                return
+                            self._event({"room": session, "conv": conv, "cli": fresh.cli, "openTurn": fresh.open_turn,
+                                         "pendingAction": action, "reset": since == 0, **meta}, "bound")
                             self._chat_events(session, tail, combined)
                             last_ping = time.monotonic()
                 elif tail is not None:
                     events = tail.read()
                     syn_events, synthetic_cursor = chat.read_synthetic_events(session, synthetic_cursor, conv=tail.conv)
+                    if want_ref and not room_matches_ref(session, want_ref):
+                        self._event({"room": session, "ref": want_ref}, "gone")
+                        return
                     if events is None:
                         tail, next_bind = None, 0.0
                         last_meta = None
@@ -1494,12 +1572,15 @@ class Handler(BaseHTTPRequestHandler):
                         mtime = tail.path.stat().st_mtime if tail.path.is_file() else None
                         action = effective_action(session, {"log_mtime": mtime, "open_turn": tail.open_turn, "pending_action": tail.pending_action})
                         cur_id = action.get("id") if action else None
+                        meta = self._chat_meta(tail)
+                        meta_key = json.dumps(meta, sort_keys=True)
+                        if want_ref and not room_matches_ref(session, want_ref):
+                            self._event({"room": session, "ref": want_ref}, "gone")
+                            return
                         if cur_id != last_action_id:
                             last_action_id = cur_id
                             self._event({"room": session, "pendingAction": action}, "action")
                             last_ping = time.monotonic()
-                        meta = self._chat_meta(tail)
-                        meta_key = json.dumps(meta, sort_keys=True)
                         if meta_key != last_meta:
                             last_meta = meta_key
                             self._event({"room": session, **meta}, "meta")
@@ -1522,19 +1603,29 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(f"id: {tail.event_id()}\nevent: chat\ndata: {payload}\n\n".encode())
         self.wfile.flush()
 
-    def _stream(self, rooms, win, claims):
+    def _stream(self, rooms, win, claims, *, refs=None):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
         self.close_connection = True
+        refs = refs or {}
+        live_rooms = []
+        for session in rooms:
+            want_ref = refs.get(session, "")
+            if want_ref and not room_matches_ref(session, want_ref):
+                self._event({"room": session, "ref": want_ref}, "gone")
+                continue
+            live_rooms.append(session)
+        if not live_rooms:
+            return
         event = threading.Event()
         ticket = StreamTicket(win, event)
         sessions, started = [], []
         sent, failed, last_ping = {}, set(), time.monotonic()
         try:
-            sessions, moved = take_rooms(ticket, rooms, claims)
+            sessions, moved = take_rooms(ticket, live_rooms, claims)
             subscribe(event, sessions)
             for session in sessions:
                 watch_start(session)
@@ -1553,7 +1644,18 @@ class Handler(BaseHTTPRequestHandler):
                         watch_end(session)
                     sent.pop(session, None)
                     self._event({"room": session}, "moved")
-                for session in sessions:
+                for session in list(sessions):
+                    want_ref = refs.get(session, "")
+                    if want_ref and not room_matches_ref(session, want_ref):
+                        sessions.remove(session)
+                        unsubscribe(event, [session])
+                        drop_rooms(ticket, [session])
+                        if session in started:
+                            started.remove(session)
+                            watch_end(session)
+                        sent.pop(session, None)
+                        self._event({"room": session, "ref": want_ref}, "gone")
+                        continue
                     try:
                         frame = snapshot(session)
                     except (RuntimeError, subprocess.TimeoutExpired) as exc:
@@ -1562,12 +1664,24 @@ class Handler(BaseHTTPRequestHandler):
                             sent.pop(session, None)
                             self._event({"room": session, "error": str(exc)}, "failure")
                         continue
+                    if want_ref and not room_matches_ref(session, want_ref):
+                        sessions.remove(session)
+                        unsubscribe(event, [session])
+                        drop_rooms(ticket, [session])
+                        if session in started:
+                            started.remove(session)
+                            watch_end(session)
+                        sent.pop(session, None)
+                        self._event({"room": session, "ref": want_ref}, "gone")
+                        continue
                     failed.discard(session)
                     payload = frame_delta(session, frame, sent.get(session))
                     if payload is None:
                         continue
                     self._event(payload)
                     sent[session], last_ping = frame, time.monotonic()
+                if not sessions:
+                    return
                 if time.monotonic() - last_ping > PING_SECONDS:
                     self.wfile.write(b": ping\n\n")
                     self.wfile.flush()

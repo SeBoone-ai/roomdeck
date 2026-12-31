@@ -15,7 +15,7 @@ You are the lasting room for one project. You own the project's goal, plan, orde
 ## Commands
 
 - Request a worker from Conductor:
-  `roomdeck-project request-worker <project_id> --key <job-key> --brief <file>`
+  `roomdeck-project request-worker <project_id> --key <job-key> --brief <file>` (Conductor may tag the lane with `roomdeck-topics route ... --lane plan|build|review`.)
 - Answer a worker question from known facts or decisions:
   `roomdeck-project answer <question-id> "<text>"`
 - Escalate a question that needs the user:

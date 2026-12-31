@@ -733,7 +733,33 @@ class ChatView {
     this.input.setAttribute('aria-label', `Message to ${room}`);
     this.consumePendingDraft(room);
     this.clear();
-    const source = new EventSource(`api/chat/stream?room=${encodeURIComponent(room)}`);
+    const embedRef = (() => {
+      try {
+        const sp = new URLSearchParams(location.search);
+        return sp.get('embed') === 'room' ? (sp.get('ref') || '') : '';
+      } catch {
+        return '';
+      }
+    })();
+    const refQuery = embedRef ? `&ref=${encodeURIComponent(embedRef)}` : '';
+    const source = new EventSource(`api/chat/stream?room=${encodeURIComponent(room)}${refQuery}`);
+    source.addEventListener('gone', () => {
+      this.cli = null;
+      this.openTurn = false;
+      this.roomState = '';
+      this._awaitingTurnStart = false;
+      this.setPendingAction(null);
+      this.clearThinkingIndicator();
+      if (this.input) this.input.disabled = true;
+      if (this.sendBtn) this.sendBtn.disabled = true;
+      if (this.body) {
+        const msg = document.createElement('div');
+        msg.className = 'embed-gone-banner';
+        msg.textContent = 'This room was closed.';
+        this.body.appendChild(msg);
+      }
+      source.close();
+    });
     source.addEventListener('bound', e => {
       const d = JSON.parse(e.data);
       this.cli = d.cli || null;
