@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import time
 from typing import Any
@@ -13,6 +15,21 @@ from urllib.parse import urlparse
 
 from . import SCHEMA_VERSION, board_dir, db_path
 from .state import VALID_MANUAL_STATUSES, compute_state, has_remaining_items
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _normalize_due_date(raw: Any) -> str:
+    val = str(raw or "").strip()
+    if not val:
+        return ""
+    if not _DATE_RE.match(val):
+        raise BoardError("due_date must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(val)
+    except ValueError as exc:
+        raise BoardError(f"invalid due_date: {val}") from exc
+    return val
 
 
 class BoardError(Exception):
@@ -139,6 +156,25 @@ def _init_schema(conn: sqlite3.Connection, path: Path) -> None:
         );
         """
     )
+    has_dates_table = bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_dates'"
+        ).fetchone()
+    )
+    if not has_dates_table:
+        proj_cnt = conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
+        task_cnt = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        if (proj_cnt > 0 or task_cnt > 0) and path.is_file():
+            backup_db(path)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS task_dates (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                due_date TEXT NOT NULL DEFAULT '',
+                done_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
     if current < SCHEMA_VERSION:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
@@ -189,15 +225,75 @@ def _row_to_project(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
+def _dates_map(conn: sqlite3.Connection) -> dict[str, tuple[str, str]]:
+    try:
+        rows = conn.execute("SELECT task_id, due_date, done_at FROM task_dates").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {str(r["task_id"]): (str(r["due_date"] or ""), str(r["done_at"] or "")) for r in rows}
+
+
+def _done_estimate_info(conn: sqlite3.Connection, task_id: str, status: str, done_at: str, updated_at: str) -> tuple[str, bool]:
+    if str(status or "").strip().lower() != "done":
+        return "", False
+    rows = conn.execute(
+        "SELECT detail_json, created_at FROM events "
+        "WHERE entity_type = 'task' AND entity_id = ? AND action = 'update' "
+        "ORDER BY id DESC LIMIT 100",
+        (task_id,),
+    ).fetchall()
+    if done_at:
+        for r in rows:
+            created = str(r["created_at"] or "")
+            if created <= done_at:
+                break
+            try:
+                detail = json.loads(r["detail_json"] or "{}")
+            except ValueError:
+                detail = {}
+            fields = detail.get("fields") if isinstance(detail, dict) else None
+            if isinstance(fields, list) and "status" in fields and "from" not in detail and "to" not in detail:
+                return created or updated_at, True
+        return done_at, False
+    for r in rows:
+        try:
+            detail = json.loads(r["detail_json"] or "{}")
+        except ValueError:
+            detail = {}
+        fields = detail.get("fields") if isinstance(detail, dict) else None
+        if isinstance(fields, list) and "status" in fields:
+            return str(r["created_at"] or updated_at), True
+    return str(updated_at or ""), True
+
+
+def _row_to_task(
+    row: sqlite3.Row,
+    *,
+    conn: sqlite3.Connection | None = None,
+    dates: dict[str, tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     try:
         remaining = json.loads(row["remaining_json"] or "[]")
         if not isinstance(remaining, list):
             remaining = []
     except ValueError:
         remaining = []
+    tid = row["id"]
+    due_date = ""
+    raw_done_at = ""
+    if dates is not None and tid in dates:
+        due_date, raw_done_at = dates[tid]
+    elif conn is not None:
+        drow = conn.execute("SELECT due_date, done_at FROM task_dates WHERE task_id = ?", (tid,)).fetchone()
+        if drow:
+            due_date = str(drow["due_date"] or "")
+            raw_done_at = str(drow["done_at"] or "")
+    done_at = raw_done_at
+    done_estimated = False
+    if conn is not None and str(row["status"] or "").lower() == "done":
+        done_at, done_estimated = _done_estimate_info(conn, tid, row["status"], raw_done_at, row["updated_at"])
     return {
-        "id": row["id"],
+        "id": tid,
         "project_id": row["project_id"] or "",
         "parent_id": row["parent_id"] or "",
         "title": row["title"],
@@ -210,6 +306,9 @@ def _row_to_task(row: sqlite3.Row) -> dict[str, Any]:
         "work_dir": row["work_dir"],
         "link_url": row["link_url"],
         "room_name": row["room_name"],
+        "due_date": due_date,
+        "done_at": done_at,
+        "done_estimated": done_estimated,
         "version": row["version"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -259,6 +358,7 @@ def create_task(
     work_dir: str = "",
     link_url: str = "",
     room_name: str = "",
+    due_date: str = "",
     path: Path | None = None,
 ) -> dict[str, Any]:
     clean_title = str(title or "").strip()
@@ -271,8 +371,10 @@ def create_task(
     if st == "done" and rem_list:
         raise BoardError("cannot mark task done while remaining items exist")
     url = _safe_url(link_url)
+    clean_due = _normalize_due_date(due_date)
     tid = _new_id("task")
     now = _now_iso()
+    done_at = now if st == "done" else ""
     prio = max(0, min(4, int(priority)))
     with connect(path) as conn:
         if project_id:
@@ -303,9 +405,14 @@ def create_task(
                 now,
             ),
         )
+        if clean_due or done_at:
+            conn.execute(
+                "INSERT INTO task_dates (task_id, due_date, done_at) VALUES (?, ?, ?)",
+                (tid, clean_due, done_at),
+            )
         _log_event(conn, "task", tid, "create", {"title": clean_title[:200], "status": st})
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (tid,)).fetchone()
-        return _row_to_task(row)
+        return _row_to_task(row, conn=conn)
 
 
 def get_task(task_id: str, *, path: Path | None = None) -> dict[str, Any]:
@@ -313,7 +420,7 @@ def get_task(task_id: str, *, path: Path | None = None) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             raise BoardError("task not found", status=404)
-        task = _row_to_task(row)
+        task = _row_to_task(row, conn=conn)
         notes = conn.execute("SELECT id, task_id, body, created_at FROM notes WHERE task_id = ? ORDER BY created_at ASC", (task_id,)).fetchall()
         task["notes"] = [dict(n) for n in notes]
         return task
@@ -337,12 +444,13 @@ def list_tasks(
             rows = conn.execute("SELECT * FROM tasks WHERE project_id = ? ORDER BY updated_at DESC", (project_id,)).fetchall()
         else:
             rows = conn.execute("SELECT * FROM tasks ORDER BY updated_at DESC").fetchall()
+        dates = _dates_map(conn)
         out = []
         r_map = rooms_by_name or {}
         a_map = asks_by_task or {}
         j_map = jobs_by_task or {}
         for row in rows:
-            t = _row_to_task(row)
+            t = _row_to_task(row, conn=conn, dates=dates)
             if linked_rooms_by_task is not None:
                 linked = list(linked_rooms_by_task.get(t["id"], []))
             else:
@@ -368,7 +476,7 @@ def update_task(
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         if not row:
             raise BoardError("task not found", status=404)
-        cur = _row_to_task(row)
+        cur = _row_to_task(row, conn=conn)
         if expected_version is not None and int(expected_version) != int(cur["version"]):
             raise ConflictError(f"expected version {expected_version}, current version is {cur['version']}")
         allowed = {
@@ -408,15 +516,18 @@ def update_task(
                     updates[k] = conv(val or "").strip() if k != "body" else str(val or "")
         if "remaining" in fields:
             updates["remaining_json"] = json.dumps(_normalize_remaining(fields["remaining"]), ensure_ascii=True)
+        due_changed = "due_date" in fields
+        next_due = _normalize_due_date(fields["due_date"]) if due_changed else cur["due_date"]
         if updates.get("parent_id") == task_id:
             raise BoardError("task cannot be its own parent")
 
         next_status = updates.get("status", cur["status"])
+        status_changed = next_status != cur["status"]
         next_rem = json.loads(updates["remaining_json"]) if "remaining_json" in updates else cur["remaining"]
         if next_status == "done" and has_remaining_items({"remaining": next_rem}):
             raise BoardError("cannot mark task done while remaining items exist")
 
-        if not updates:
+        if not updates and not due_changed:
             return cur
         now = _now_iso()
         updates["updated_at"] = now
@@ -426,9 +537,27 @@ def update_task(
         cursor = conn.execute(f"UPDATE tasks SET {set_clause} WHERE id = ? AND version = ?", params)
         if cursor.rowcount != 1:
             raise ConflictError("concurrent update detected")
-        _log_event(conn, "task", task_id, "update", {"fields": sorted(updates.keys())})
+        if due_changed or status_changed:
+            existing_d = conn.execute("SELECT due_date, done_at FROM task_dates WHERE task_id = ?", (task_id,)).fetchone()
+            stored_due = str(existing_d["due_date"] or "") if existing_d else ""
+            stored_done = str(existing_d["done_at"] or "") if existing_d else ""
+            final_due = next_due if due_changed else stored_due
+            final_done = stored_done
+            if status_changed:
+                final_done = now if next_status == "done" else ""
+            conn.execute(
+                "INSERT INTO task_dates (task_id, due_date, done_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(task_id) DO UPDATE SET due_date = excluded.due_date, done_at = excluded.done_at",
+                (task_id, final_due, final_done),
+            )
+        event_fields = sorted(list(updates.keys()) + (["due_date"] if due_changed else []))
+        event_detail: dict[str, Any] = {"fields": event_fields}
+        if status_changed:
+            event_detail["from"] = cur["status"]
+            event_detail["to"] = next_status
+        _log_event(conn, "task", task_id, "update", event_detail)
         after = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return _row_to_task(after)
+        return _row_to_task(after, conn=conn)
 
 
 def add_note(task_id: str, body: str, *, path: Path | None = None) -> dict[str, Any]:

@@ -48,18 +48,27 @@ def _live_rooms_map(
     return out, by_name
 
 
-def _asks_by_task() -> dict[str, list[dict[str, Any]]]:
+def _asks_by_task(
+    jobs: dict[str, Any] | None = None,
+    tasks: list[dict[str, Any]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
     try:
         raw = ask_store.read_raw_asks()
     except (OSError, ValueError):
         return out
+    known_tasks = tasks if tasks is not None else store.list_tasks(include_done=True)
     for item in raw:
         if not isinstance(item, dict):
             continue
-        tid = str(item.get("source_task_id") or item.get("board_task") or "").strip()
-        if not tid:
+        raw_key = str(item.get("source_task_id") or item.get("board_task") or "").strip()
+        if not raw_key:
             continue
+        tid = links.task_of(raw_key, jobs, known_tasks) if jobs is not None else raw_key
+        if not tid and item.get("board_task"):
+            tid = links.task_of(str(item.get("board_task") or ""), jobs, known_tasks)
+        if not tid:
+            tid = raw_key
         norm = ask_store.normalize(item)
         if not norm:
             continue
@@ -75,9 +84,23 @@ def _read_jobs() -> dict[str, Any]:
     return jobs if isinstance(jobs, dict) else {}
 
 
-def _jobs_by_task(jobs: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+def _jobs_by_task(
+    jobs: dict[str, Any] | None = None,
+    tasks: list[dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     src = jobs if jobs is not None else _read_jobs()
+    if tasks is not None:
+        for t in tasks:
+            tid = str(t.get("id") or "").strip()
+            if not tid:
+                continue
+            matched = links.jobs_of_task(tid, src, include_held=True)
+            if not matched:
+                continue
+            all_held = all(j.get("state") == "hold" for _k, j in matched)
+            out[tid] = {"state": "hold" if all_held else "live", "count": len(matched)}
+        return out
     for key, job in src.items():
         if not isinstance(job, dict):
             continue
@@ -103,13 +126,14 @@ def build_state_payload_with_rooms(
     project_id: str | None = None,
     include_done: bool = True,
 ) -> dict[str, Any]:
-    asks_map = _asks_by_task()
     jobs = _read_jobs()
-    jobs_map = _jobs_by_task(jobs)
+    all_tasks = store.list_tasks(include_done=True)
+    asks_map = _asks_by_task(jobs, all_tasks)
+    jobs_map = _jobs_by_task(jobs, all_tasks)
     projects = store.list_projects()
     projects_by_id = {p["id"]: p for p in projects}
     # Resolve links across all open tasks before any project filter so job-linked tasks stay consistent.
-    all_open = store.list_tasks(include_done=False)
+    all_open = [t for t in all_tasks if str(t.get("status") or "").lower() != "done" or t.get("remaining")]
     room_links = links.resolve_room_links(rooms_list, jobs, all_open, projects_by_id)
     linked_by_task = links.rooms_by_task(rooms_list, room_links)
 
@@ -123,6 +147,7 @@ def build_state_payload_with_rooms(
     for t in tasks:
         t["asks"] = asks_map.get(t["id"], [])
         t["live_rooms"] = _format_live_rooms(linked_by_task.get(t["id"], []))
+        t["after"] = links.after_tasks(t["id"], jobs, all_tasks)
     tasks.sort(key=state.sort_key)
     return {
         "enabled": True,
@@ -176,12 +201,13 @@ def handle_get(
                 return 400, {"error": "missing id"}
             task = store.get_task(tid)
             rooms_list, _ = _live_rooms_map(effective_action_fn=effective_action_fn)
-            asks_map = _asks_by_task()
             jobs = _read_jobs()
-            jobs_map = _jobs_by_task(jobs)
+            all_tasks = store.list_tasks(include_done=True)
+            asks_map = _asks_by_task(jobs, all_tasks)
+            jobs_map = _jobs_by_task(jobs, all_tasks)
             projects = store.list_projects()
             projects_by_id = {p["id"]: p for p in projects}
-            all_open = store.list_tasks(include_done=False)
+            all_open = [t for t in all_tasks if str(t.get("status") or "").lower() != "done" or t.get("remaining")]
             room_links = links.resolve_room_links(rooms_list, jobs, all_open, projects_by_id)
             linked_by_task = links.rooms_by_task(rooms_list, room_links)
             linked = linked_by_task.get(tid, [])
@@ -191,6 +217,7 @@ def handle_get(
             task["state_reasons"] = st["reasons"]
             task["asks"] = asks_map.get(tid, [])
             task["live_rooms"] = _format_live_rooms(linked)
+            task["after"] = links.after_tasks(tid, jobs, all_tasks)
             task["events"] = store.list_events(tid, limit=30)
             return 200, {"task": task}
         return 404, {"error": "not found"}
@@ -223,6 +250,7 @@ def handle_post(path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
                 work_dir=str(body.get("work_dir") or ""),
                 link_url=str(body.get("link_url") or ""),
                 room_name=str(body.get("room_name") or ""),
+                due_date=str(body.get("due_date") or ""),
             )
             return 200, {"task": task}
         if path == "/api/board/tasks/update":

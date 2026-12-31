@@ -247,7 +247,7 @@ class FoundryUnitTests(unittest.TestCase):
 
             missing = base / "nope" / "board.sqlite3"
             res_missing = board_reader.read_board(path=missing, enabled=True)
-            self.assertEqual(res_missing, {"status": "ok", "projects": [], "tasks": []})
+            self.assertEqual(res_missing, {"status": "ok", "projects": [], "tasks": [], "done": [], "done_counts": {}})
             self.assertFalse(missing.parent.exists())
 
             empty_file = base / "empty.sqlite3"
