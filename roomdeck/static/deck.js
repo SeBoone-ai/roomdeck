@@ -1672,9 +1672,35 @@ const deck = {
   },
 
   changed() {
-    store.set(`win:${slot}`, { tree: this.serialize(this.root) });
+    if (!this.isEmbedMode()) store.set(`win:${slot}`, { tree: this.serialize(this.root) });
     this.renderRooms();
     this.resubscribe();
+  },
+
+  isEmbedMode() {
+    try {
+      const m = new URLSearchParams(location.search).get('embed');
+      return m === 'room' || m === 'remind' ? m : '';
+    } catch {
+      return '';
+    }
+  },
+
+  embedRefParam() {
+    try {
+      return new URLSearchParams(location.search).get('ref') || '';
+    } catch {
+      return '';
+    }
+  },
+
+  notifyParentAnswered(key) {
+    if (!this.isEmbedMode() || !key) return;
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: 'roomdeck:answered', key: String(key) }, location.origin);
+      }
+    } catch { /* parent unavailable */ }
   },
 
   resubscribe() {
@@ -1692,12 +1718,20 @@ const deck = {
     if (!rooms) return;
     const claim = [...this.claims].filter(r => activePanes.some(p => p.room === r)).join(',');
     this.claims.clear();
-    const source = new EventSource(`api/stream?rooms=${encodeURIComponent(rooms)}&win=${winId}&claim=${encodeURIComponent(claim)}`);
+    const embedRef = this.isEmbedMode() === 'room' ? this.embedRefParam() : '';
+    const refQuery = embedRef ? `&ref=${encodeURIComponent(embedRef)}` : '';
+    const source = new EventSource(`api/stream?rooms=${encodeURIComponent(rooms)}&win=${winId}&claim=${encodeURIComponent(claim)}${refQuery}`);
     const paneOf = room => this.panes.find(p => p.room === room);
     source.onopen = () => this.refitAll();
     source.addEventListener('moved', e => {
       const p = paneOf(JSON.parse(e.data).room);
       if (p) this.removePane(p);
+    });
+    source.addEventListener('gone', e => {
+      const d = JSON.parse(e.data);
+      const p = paneOf(d.room);
+      if (p) p.fail('This room was closed.');
+      source.close();
     });
     source.onmessage = e => { const f = JSON.parse(e.data); const p = paneOf(f.room); if (p) p.frame(f); };
     source.addEventListener('failure', e => {
@@ -1829,6 +1863,7 @@ const deck = {
   },
 
   playChime() {
+    if (this.isEmbedMode()) return;
     if (!store.get('sound', true)) return;
     const now = Date.now();
     if (this._lastChimeAt && now - this._lastChimeAt < 5000) return;
@@ -1923,6 +1958,7 @@ const deck = {
       await post('api/asks/decide', { id: a.id, decision });
       this.asks = (this.asks || []).filter(item => item.id !== a.id);
       this.updateBadges();
+      this.notifyParentAnswered(a.id);
       this.showAskToast(ASK_DECISION_TOASTS[decision], false);
     } catch (err) {
       this.askError = (err && err.message) || 'Failed to send reply';
@@ -3300,7 +3336,9 @@ const deck = {
       pick.value = currentTheme();
     }
     pick.onchange = () => {
-      try { localStorage.setItem('theme', pick.value); } catch { /* storage unavailable */ }
+      if (!this.isEmbedMode()) {
+        try { localStorage.setItem('theme', pick.value); } catch { /* storage unavailable */ }
+      }
       applyTheme(pick.value);
     };
     addEventListener('storage', ev => {
