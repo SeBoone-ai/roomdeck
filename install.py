@@ -72,6 +72,8 @@ FILES = (
     "roomdeck/static/display.js",
     "roomdeck/static/foundry.html",
     "roomdeck/static/foundry.js",
+    "roomdeck/static/foundry-live.js",
+    "roomdeck/static/foundry-side.js",
     "roomdeck/static/foundry.css",
     "roomdeck/static/room-shared.css",
     "roomdeck/static/room-ui.js",
