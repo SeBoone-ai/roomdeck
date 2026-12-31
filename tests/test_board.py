@@ -202,15 +202,47 @@ const nodes = {
   'tb-new-project-btn': { onclick: null },
   'pf-cancel': { onclick: null },
   'tb-project-form': { onsubmit: null, reset() {} },
+  'tb-scale-day': { onclick: null, setAttribute() {} },
+  'tb-scale-week': { onclick: null, setAttribute() {} },
+  'tb-zoom-out': { onclick: null },
+  'tb-zoom-in': { onclick: null },
+  'tb-zoom-val': { textContent: '' },
+  'tb-today-btn': { onclick: null },
+  'tb-tab-details': { onclick: null, setAttribute() {} },
+  'tb-tab-room': { onclick: null, setAttribute() {} },
+  'tb-side-close': { onclick: null },
+  'tb-side': { hidden: true, classList: { add() {}, remove() {}, toggle() {} } },
+  'tb-needs-pin': { hidden: true, textContent: '', appendChild() {} },
+  'tb-schedule-scroll': { scrollTop: 0, scrollLeft: 0, clientWidth: 800 },
+  'tb-thead-time': { style: {}, textContent: '', appendChild() {} },
+  'tb-rows': { textContent: '', appendChild() {} },
+  'tb-arrows': { textContent: '', setAttribute() {}, appendChild() {} },
+  'tb-room-host': { textContent: '', querySelector: () => null, appendChild() {} },
+  'tb-room-chips': { textContent: '', appendChild() {} },
+  'tb-room-empty': { hidden: true },
 };
 let refreshCount = 0;
+const makeStubEl = tag => ({
+  tag,
+  className: '',
+  textContent: '',
+  style: {},
+  dataset: {},
+  title: '',
+  appendChild() {},
+  append() {},
+  setAttribute() {},
+});
 const ctx = vm.createContext({
   document: {
     hidden: false,
+    documentElement: { style: { setProperty() {} } },
     getElementById: id => nodes[id] || null,
-    createElement: tag => ({ tag, className: '', textContent: '', appendChild() {}, append() {} }),
+    createElement: makeStubEl,
+    createElementNS: (_ns, tag) => makeStubEl(tag),
   },
-  window: { matchMedia: () => ({ matches: false }) },
+  window: { innerWidth: 1280, matchMedia: () => ({ matches: false }) },
+  addEventListener: () => {},
   Option: class { constructor(text, value) { this.text = text; this.value = value; } },
   URL,
   URLSearchParams,
@@ -227,7 +259,7 @@ const ctx = vm.createContext({
   },
   setInterval: () => 0,
   setTimeout: () => 0,
-  location: { assign() {} },
+  location: { assign() {}, search: '' },
   sessionStorage: { setItem() {} },
   navigator: {},
 });
@@ -267,16 +299,14 @@ assert.equal(nodes['tf-project'].value, '');
         self.assertEqual(proc.returncode, 0, f"node failed:\n{proc.stdout}\n{proc.stderr}")
 
         # F3: high-contrast foreground on primary buttons and links
-        self.assertIn("color: var(--accent-fg, #ffffff);", board_css)
-        self.assertIn("color: #93c5fd;", board_css)
+        self.assertIn("color: var(--tb-accent-fg);", board_css)
+        self.assertIn("color: var(--code-fg, #79c0ff);", board_css)
         # F4: folded Usage collapses inner #usage and hides resizer
         self.assertIn("#usage-sec.is-folded #usage { height: auto !important;", deck_css)
         self.assertIn("#usage-sec.is-folded + #usage-resizer { display: none; }", deck_css)
-        # F5: mobile scrollIntoView + scroll-margin-top
-        self.assertIn("detailEl.scrollIntoView(", board_js)
-        self.assertIn("scroll-margin-top:", board_css)
-        # F6: mobile compact 2-row header
-        self.assertIn("display: contents;", board_css)
+        # F5: mobile side overlay covers viewport cleanly
+        self.assertIn("inset: 0;", board_css)
+        self.assertIn("--tb-tree-w: 148px;", board_css)
 
     def test_pr_a_snapshot_includes_taskboard_enabled(self):
         from roomdeck import server

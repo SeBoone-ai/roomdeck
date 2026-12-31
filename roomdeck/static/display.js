@@ -233,3 +233,47 @@ function linkify(line) {
     node.replaceWith(...parts);
   }
 }
+
+function parseCalendarDay(raw) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(raw || '').trim());
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return dt;
+}
+
+function isJaBrowser() {
+  try {
+    const lang = (typeof navigator !== 'undefined' && navigator.language) || '';
+    return lang.toLowerCase().startsWith('ja');
+  } catch {
+    return false;
+  }
+}
+
+function formatDateYMD(input, { isCalendar = false } = {}) {
+  if (!input) return '';
+  const dt = isCalendar ? parseCalendarDay(input) : (input instanceof Date ? input : new Date(input));
+  if (!dt || Number.isNaN(dt.getTime())) return String(input);
+  const y = String(dt.getFullYear()).padStart(4, '0');
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  if (isJaBrowser() && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+    try {
+      const fmt = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit' });
+      return fmt.formatToParts(dt).map(p => {
+        if (p.type === 'year') return y;
+        if (p.type === 'month') return m;
+        if (p.type === 'day') return d;
+        return p.value;
+      }).join('');
+    } catch { /* fallback to ISO */ }
+  }
+  return `${y}-${m}-${d}`;
+}
+
+globalThis.RoomDisplay = Object.assign(globalThis.RoomDisplay || {}, {
+  parseCalendarDay,
+  formatDateYMD,
+});
