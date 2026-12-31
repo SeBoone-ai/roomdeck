@@ -46,6 +46,7 @@ FILES = (
     "roomdeck/conductor_notices.py",
     "roomdeck/conductor_step.py",
     "roomdeck/foundry.py",
+    "roomdeck/foundry_flow.py",
     "roomdeck/hooks.py",
     "roomdeck/idle_handover.py",
     "roomdeck/project_rooms.py",
