@@ -3293,8 +3293,12 @@ const deck = {
       };
     }
     const pick = document.getElementById('theme-select');
-    for (const [name, t] of Object.entries(THEMES)) { const o = el('option', '', t.label); o.value = name; pick.appendChild(o); }
-    pick.value = currentTheme();
+    if (globalThis.RoomThemes && typeof RoomThemes.fillSelect === 'function') {
+      RoomThemes.fillSelect(pick, currentTheme());
+    } else {
+      for (const [name, t] of Object.entries(THEMES)) { const o = el('option', '', t.label); o.value = name; pick.appendChild(o); }
+      pick.value = currentTheme();
+    }
     pick.onchange = () => {
       try { localStorage.setItem('theme', pick.value); } catch { /* storage unavailable */ }
       applyTheme(pick.value);
@@ -3302,7 +3306,11 @@ const deck = {
     addEventListener('storage', ev => {
       if (ev.key === sideFontKey()) { this.applySideFont(); return; }
       if (ev.key !== 'theme') return;
-      pick.value = currentTheme();
+      if (globalThis.RoomThemes && typeof RoomThemes.fillSelect === 'function') {
+        RoomThemes.fillSelect(pick, currentTheme());
+      } else {
+        pick.value = currentTheme();
+      }
     });
     if (typeof document.addEventListener === 'function') {
       const clearPress = () => {

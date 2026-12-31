@@ -75,6 +75,7 @@ FILES = (
     "roomdeck/static/room-shared.css",
     "roomdeck/static/room-ui.js",
     "roomdeck/static/themes.js",
+    "roomdeck/static/theme-fx.js",
     "roomdeck/static/try.html",
     "roomdeck/static/tasks.html",
     "roomdeck/static/tasks.js",
