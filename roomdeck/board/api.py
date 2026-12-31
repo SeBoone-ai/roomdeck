@@ -5,7 +5,7 @@ import subprocess
 from typing import Any, Callable
 
 from .. import ask_store, room, topics
-from . import is_enabled, links, state, store
+from . import artifacts, is_enabled, links, metrics, state, store
 
 
 def _live_rooms_map(
@@ -195,6 +195,24 @@ def handle_get(
                 include_done=inc_done,
                 effective_action_fn=effective_action_fn,
             )
+        if path == "/api/board/metrics":
+            payload = build_state_payload(
+                query.get("project_id") or None,
+                include_done=True,
+                effective_action_fn=effective_action_fn,
+            )
+            return 200, metrics.compute_metrics(payload.get("projects") or [], payload.get("tasks") or [])
+        if path == "/api/board/artifacts":
+            raw_days = str(query.get("days") or "14").strip()
+            try:
+                days = int(raw_days)
+            except ValueError:
+                return 400, {"error": "days must be 14 or 30"}
+            if days not in (14, 30):
+                return 400, {"error": "days must be 14 or 30"}
+            projects = store.list_projects()
+            tasks = store.list_tasks(project_id=query.get("project_id") or None, include_done=True)
+            return 200, artifacts.collect_artifacts(projects, tasks, days=days)
         if path == "/api/board/task":
             tid = str(query.get("id") or "").strip()
             if not tid:

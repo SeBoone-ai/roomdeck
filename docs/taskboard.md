@@ -22,9 +22,18 @@ Add this block to `~/.config/roomdeck/config.json` and restart RoomDeck:
 
 Then open `/board` on your existing RoomDeck URL (or click the TaskBoard icon in the sidebar).
 
-Direct links supported on first load:
-- `/board?task=<task_id>` selects that task once if present.
-- `/board?project=<project_id>` sets the project filter once if present.
+- Direct links supported on first load:
+  - `/board?task=<task_id>` selects that task once if present.
+  - `/board?project=<project_id>` sets the project filter once if present.
+  - `/board?view=metrics` opens the **Metrics** tab; `/board?view=artifacts` opens the **Artifacts** tab.
+
+## Views: Schedule, Metrics, Artifacts
+
+The TaskBoard header switches between three views (keeping the same project filter):
+
+1. **Schedule** (default): unified **Schedule Timeline** and right side view.
+2. **Metrics** (`GET /api/board/metrics`): read-only local metrics computed from the TaskBoard SQLite database — open, **Needs you**, working, overdue, 7-day / 14-day done counts, 14-day daily completions bar chart (marking estimated finish dates), state breakdown chips, and a per-project summary table. Unconnected sources (token usage archive, external quota snapshots, review logs) are listed explicitly as unavailable rather than invented.
+3. **Artifacts** (`GET /api/board/artifacts?days=14|30`): read-only list of safe `http://` and `https://` URLs attached to tasks (links, task body, and notes) with kind filter chips (`PR / Issue`, `Docs`, `Video`, `Images`, `Links`) and a quick jump back to the owning task. Non-HTTP schemes and local file browsing are disabled in the public standalone edition.
 
 ## Schedule Timeline & Side View
 

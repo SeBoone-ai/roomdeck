@@ -33,6 +33,8 @@ The **Live** view places each card in one column from a shared server-side rule 
 - **`Plan`**, **`Build`**, **`Review`**: assigned from the job's lane. Without an explicit lane, active work defaults to `Build` and review-only rooms (`rev-*` or `consult-*`) show in `Review`.
 - **`Done`**: recently finished tasks (`done_counts` are calculated before display caps).
 
+Inside each project band, connected `after` dependency chains stay contiguous, and clusters (as well as project bands) sort dynamically by live urgency (`Needs you` → active work → ready/open → waiting by due date → done).
+
 To place a routed job explicitly in a lane, pass `--lane` to `roomdeck-topics route`:
 
 ```sh

@@ -48,7 +48,14 @@
     pxPerDay: 42,
     rangeDirty: true,
     pinnedRange: null,
+    view: 'schedule',
+    metricsData: null,
+    artifactsData: null,
+    artifactsDays: 14,
+    artifactsKind: 'all',
   };
+
+  const VIEWS = ['schedule', 'metrics', 'artifacts'];
 
   function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
   function loadPref(k, fb) { try { const v = localStorage.getItem(k); return v === null ? fb : v; } catch { return fb; } }
@@ -803,6 +810,258 @@
     });
   }
 
+  function renderMetricsView() {
+    const root = $('tb-view-metrics');
+    if (!root) return;
+    root.textContent = '';
+    const data = state.metricsData;
+    if (!data) {
+      root.appendChild(el('div', 'tb-empty', 'Loading metrics...'));
+      return;
+    }
+
+    const head = el('div', 'tb-panel-head');
+    head.appendChild(el('h2', '', 'Metrics'));
+    head.appendChild(el('span', 'tb-muted-sm', `As of ${fmtDate(data.as_of, true)} · Last ${data.window_days} days`));
+    root.appendChild(head);
+
+    const kpis = el('div', 'tb-kpi-grid');
+    const k = data.kpis || {};
+    const kpiItems = [
+      ['Open', k.open ?? 0, ''],
+      ['Needs you', k.needs_you ?? 0, (k.needs_you || 0) > 0 ? 'is-needs' : ''],
+      ['Working', k.working ?? 0, (k.working || 0) > 0 ? 'is-working' : ''],
+      ['Overdue', k.overdue ?? 0, (k.overdue || 0) > 0 ? 'is-late' : ''],
+      ['Done (7d)', k.done_7d ?? 0, ''],
+      ['Done (14d)', k.done_14d ?? 0, ''],
+    ];
+    for (const [label, value, mod] of kpiItems) {
+      const card = el('div', 'tb-kpi-card' + (mod ? ` ${mod}` : ''));
+      card.appendChild(el('div', 'tb-kpi-val', String(value)));
+      card.appendChild(el('div', 'tb-kpi-lbl', label));
+      kpis.appendChild(card);
+    }
+    root.appendChild(kpis);
+
+    const tpSec = el('div', 'tb-sec');
+    tpSec.appendChild(el('h3', '', 'Daily completions (14 days)'));
+    const bars = el('div', 'tb-bars');
+    const tp = Array.isArray(data.throughput) ? data.throughput : [];
+    const maxDone = Math.max(1, ...tp.map(d => Number(d.done) || 0));
+    for (const item of tp) {
+      const col = el('div', 'tb-bar-col');
+      const count = Number(item.done) || 0;
+      const pct = Math.round((count / maxDone) * 100);
+      const bar = el('div', 'tb-bar-fill' + (item.estimated ? ' is-est' : ''));
+      bar.style.height = `${count > 0 ? Math.max(12, pct) : 2}%`;
+      bar.title = `${fmtDate(item.day, true)}: ${count} done${item.estimated ? ` (${item.estimated} estimated)` : ''}`;
+      col.appendChild(bar);
+      col.appendChild(el('span', 'tb-bar-lbl', String(item.day || '').slice(8, 10)));
+      bars.appendChild(col);
+    }
+    tpSec.appendChild(bars);
+    root.appendChild(tpSec);
+
+    const stSec = el('div', 'tb-sec');
+    stSec.appendChild(el('h3', '', 'Tasks by state'));
+    const stWrap = el('div', 'tb-state-chips');
+    for (const row of data.states || []) {
+      const chip = el('span', `tb-state-chip st-${row.state}`);
+      chip.textContent = `${String(row.state).replace('_', ' ')}: ${row.count}`;
+      stWrap.appendChild(chip);
+    }
+    stSec.appendChild(stWrap);
+    root.appendChild(stSec);
+
+    const pjSec = el('div', 'tb-sec');
+    pjSec.appendChild(el('h3', '', 'Projects'));
+    const rows = Array.isArray(data.projects) ? data.projects : [];
+    if (!rows.length) {
+      pjSec.appendChild(el('div', 'tb-empty', 'No projects yet.'));
+    } else {
+      const tableWrap = el('div', 'tb-table-wrap');
+      const table = el('table', 'tb-data-table');
+      const thead = el('thead');
+      const htr = el('tr');
+      htr.appendChild(el('th', '', 'Project'));
+      for (const h of ['Open', 'Working', 'Needs you', 'Overdue', 'Done (14d)']) {
+        htr.appendChild(el('th', 'num', h));
+      }
+      thead.appendChild(htr);
+      table.appendChild(thead);
+      const tbody = el('tbody');
+      for (const r of rows) {
+        const tr = el('tr');
+        tr.appendChild(el('td', '', r.name));
+        tr.appendChild(el('td', 'num', String(r.open)));
+        tr.appendChild(el('td', 'num', String(r.working)));
+        tr.appendChild(el('td', 'num', String(r.needs_you)));
+        tr.appendChild(el('td', r.overdue > 0 ? 'num is-late' : 'num', String(r.overdue)));
+        tr.appendChild(el('td', 'num', String(r.done_14d)));
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      tableWrap.appendChild(table);
+      pjSec.appendChild(tableWrap);
+    }
+    root.appendChild(pjSec);
+
+    const unavail = Array.isArray(data.unavailable) ? data.unavailable : [];
+    if (unavail.length) {
+      const uSec = el('div', 'tb-sec');
+      uSec.appendChild(el('h3', '', 'Not connected in standalone edition'));
+      const list = el('ul', 'tb-unavail-list');
+      for (const u of unavail) {
+        list.appendChild(el('li', '', `${u.label}: ${u.reason}`));
+      }
+      uSec.appendChild(list);
+      root.appendChild(uSec);
+    }
+  }
+
+  function renderArtifactsView() {
+    const root = $('tb-view-artifacts');
+    if (!root) return;
+    root.textContent = '';
+    const data = state.artifactsData;
+    if (!data) {
+      root.appendChild(el('div', 'tb-empty', 'Loading artifacts...'));
+      return;
+    }
+
+    const head = el('div', 'tb-panel-head');
+    head.appendChild(el('h2', '', 'Artifacts'));
+    const controls = el('div', 'tb-art-controls');
+    for (const d of [14, 30]) {
+      const b = el('button', 'tb-btn tb-btn-sm' + (state.artifactsDays === d ? ' primary' : ''), `${d}d`);
+      b.type = 'button';
+      b.onclick = () => {
+        state.artifactsDays = d;
+        loadArtifacts();
+      };
+      controls.appendChild(b);
+    }
+    head.appendChild(controls);
+    root.appendChild(head);
+
+    const chips = el('div', 'tb-art-chips');
+    const counts = data.counts || {};
+    const kinds = [
+      ['all', `All (${data.count || 0})`],
+      ['pr', `PR / Issue (${counts.pr || 0})`],
+      ['doc', `Docs (${counts.doc || 0})`],
+      ['video', `Video (${counts.video || 0})`],
+      ['image', `Images (${counts.image || 0})`],
+      ['url', `Links (${counts.url || 0})`],
+    ];
+    for (const [k, label] of kinds) {
+      const b = el('button', 'tb-chip' + (state.artifactsKind === k ? ' is-active' : ''), label);
+      b.type = 'button';
+      b.onclick = () => {
+        state.artifactsKind = k;
+        renderArtifactsView();
+      };
+      chips.appendChild(b);
+    }
+    root.appendChild(chips);
+
+    const items = (data.items || []).filter(item => state.artifactsKind === 'all' || item.kind === state.artifactsKind);
+    if (!items.length) {
+      root.appendChild(el('div', 'tb-empty', 'No http/https links attached to tasks in this window.'));
+    } else {
+      const list = el('div', 'tb-art-list');
+      for (const item of items) {
+        const href = safeHref(item.url);
+        if (!href) continue;
+        const row = el('div', 'tb-art-row');
+        const main = el('div', 'tb-art-main');
+        const a = el('a', 'tb-link tb-art-url', item.url);
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        main.appendChild(a);
+        main.appendChild(el('div', 'tb-art-meta', `${item.project_name} · ${item.task_title} · ${fmtDate(item.updated_at)}`));
+        row.appendChild(el('span', 'tb-art-kind', item.kind));
+        row.appendChild(main);
+        const openTask = el('button', 'tb-btn tb-btn-sm', 'Task');
+        openTask.type = 'button';
+        openTask.onclick = () => {
+          showView('schedule');
+          selectTask(item.task_id);
+        };
+        row.appendChild(openTask);
+        list.appendChild(row);
+      }
+      root.appendChild(list);
+    }
+
+    if (data.local_files && !data.local_files.available) {
+      root.appendChild(el('div', 'tb-note-muted', data.local_files.reason));
+    }
+  }
+
+  async function loadMetrics() {
+    try {
+      const params = new URLSearchParams();
+      if (state.projectFilter) params.set('project_id', state.projectFilter);
+      state.metricsData = await apiGet(`api/board/metrics?${params.toString()}`);
+      if (state.view === 'metrics') renderMetricsView();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  async function loadArtifacts() {
+    try {
+      const params = new URLSearchParams();
+      params.set('days', String(state.artifactsDays));
+      if (state.projectFilter) params.set('project_id', state.projectFilter);
+      state.artifactsData = await apiGet(`api/board/artifacts?${params.toString()}`);
+      if (state.view === 'artifacts') renderArtifactsView();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function showView(nextView, { pushUrl = true } = {}) {
+    const view = VIEWS.includes(nextView) ? nextView : 'schedule';
+    state.view = view;
+    for (const v of VIEWS) {
+      const btn = $(`tb-view-btn-${v}`);
+      if (btn) btn.setAttribute('aria-selected', v === view ? 'true' : 'false');
+      const sec = $(`tb-view-${v}`);
+      if (sec) sec.hidden = v !== view;
+    }
+    const schedOnly = [
+      $('tb-scale-day')?.parentElement,
+      $('tb-zoom-out')?.parentElement,
+      $('tb-today-btn'),
+      $('tb-show-done')?.parentElement,
+    ];
+    for (const node of schedOnly) {
+      if (node) node.hidden = view !== 'schedule';
+    }
+    if (view !== 'schedule') {
+      const side = $('tb-side');
+      if (side) side.hidden = true;
+    } else {
+      updateSideOverlay();
+    }
+    if (pushUrl) {
+      const url = new URL(location.href);
+      if (view === 'schedule') url.searchParams.delete('view');
+      else url.searchParams.set('view', view);
+      history.replaceState(null, '', url.toString());
+    }
+    if (view === 'metrics') {
+      renderMetricsView();
+      loadMetrics();
+    } else if (view === 'artifacts') {
+      renderArtifactsView();
+      loadArtifacts();
+    }
+  }
+
   async function refresh() {
     try {
       const params = new URLSearchParams();
@@ -813,11 +1072,18 @@
       state.tasks = data.tasks || [];
       state.rooms = data.rooms || [];
       populateProjectSelects();
-      renderSchedule();
+      if (state.view === 'schedule') renderSchedule();
+      else if (state.view === 'metrics') loadMetrics();
+      else if (state.view === 'artifacts') loadArtifacts();
       showError('');
     } catch (err) {
       showError(err.message);
     }
+  }
+
+  for (const v of VIEWS) {
+    const btn = $(`tb-view-btn-${v}`);
+    if (btn) btn.onclick = () => showView(v);
   }
 
   $('tb-project-filter').onchange = e => { state.projectFilter = e.target.value; refresh(); };
@@ -878,8 +1144,12 @@
     if (initialDeepLinkDone) return;
     initialDeepLinkDone = true;
     const sp = new URLSearchParams(location.search);
+    const wantView = sp.get('view') || '';
     const wantProject = sp.get('project') || '';
     const wantTask = sp.get('task') || '';
+    if (wantView && VIEWS.includes(wantView)) {
+      showView(wantView, { pushUrl: false });
+    }
     if (wantProject && state.projects.some(p => p.id === wantProject)) {
       state.projectFilter = wantProject;
       $('tb-project-filter').value = wantProject;

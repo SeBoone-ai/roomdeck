@@ -12,6 +12,11 @@
   <div class="tb-brand">
     <a class="tb-back" href="./" aria-label="Back to RoomDeck">← Deck</a>
     <h1>TaskBoard</h1>
+    <nav class="tb-views" role="tablist" aria-label="TaskBoard views">
+      <button type="button" role="tab" id="tb-view-btn-schedule" class="tb-view-btn" aria-selected="true" data-view="schedule">Schedule</button>
+      <button type="button" role="tab" id="tb-view-btn-metrics" class="tb-view-btn" aria-selected="false" data-view="metrics">Metrics</button>
+      <button type="button" role="tab" id="tb-view-btn-artifacts" class="tb-view-btn" aria-selected="false" data-view="artifacts">Artifacts</button>
+    </nav>
     <a class="tb-back tb-nav-link" href="foundry" aria-label="Foundry">Foundry</a>
   </div>
   <div class="tb-controls">
@@ -41,7 +46,7 @@
 <div id="tb-error" class="tb-error" hidden></div>
 
 <main class="tb-shell" id="tb-shell">
-  <section class="tb-main" aria-label="Schedule">
+  <section class="tb-main" id="tb-view-schedule" aria-label="Schedule">
     <div class="tb-top-strip">
       <div id="tb-summary" class="tb-summary"></div>
       <div id="tb-needs-pin" class="tb-needs-pin" hidden></div>
@@ -62,6 +67,9 @@
       </div>
     </div>
   </section>
+
+  <section class="tb-panel-view" id="tb-view-metrics" aria-label="Metrics" hidden></section>
+  <section class="tb-panel-view" id="tb-view-artifacts" aria-label="Artifacts" hidden></section>
 
   <aside id="tb-side" class="tb-side" aria-label="Task details" hidden>
     <div class="tb-side-resizer" id="tb-side-resizer" aria-hidden="true"></div>
